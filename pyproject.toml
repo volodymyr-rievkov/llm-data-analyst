@@ -45,7 +45,82 @@ explicit_package_bases = true
 
 [tool.ruff]
 line-length = 120
+indent-width = 4
 target-version = "py313"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "N", "UP", "B", "C4", "SIM", "RUF", "PT"]
+select = [
+    "I",      # isort
+    "N",      # pep8-naming
+    "A",      # flake8-builtins
+    "B",      # flake8-bugbear
+    "S",      # flake8-bandit
+    "ANN",    # flake8-annotations
+    "ASYNC",  # flake8-async
+    "BLE",    # flake8-blind-except
+    "FBT",    # flake8-boolean-trap
+    "COM",    # flake8-commas
+    "C4",     # flake8-comprehensions
+    "T10",    # flake8-debugger
+    "EXE",    # flake8-executable
+    "ISC",    # flake8-implicit-str-concat
+    "ICN",    # flake8-import-conventions
+    "LOG",    # flake8-logging
+    "G",      # flake8-logging-format
+    "INP",    # flake8-no-pep420
+    "PIE",    # flake8-pie
+    "T201",   # print, derived from the flake8-print linter
+    "PYI",    # flake8-pyi
+    "PT",     # flake8-pytest-style
+    "Q",      # flake8-quotes
+    "RSE",    # flake8-raise
+    "RET",    # flake8-return
+    "SLF",    # flake8-self
+    "SIM",    # flake8-simplify
+    "SLOT",   # flake8-slots
+    "TID",    # flake8-tidy-imports
+    "TC",     # flake8-type-checking
+    "ARG",    # flake8-unused-arguments
+    "PTH",    # flake8-use-pathlib
+    "FLY",    # flynt
+    "C90",    # mccabe
+    "NPY",    # NumPy-specific rules
+    "PD",     # pandas-vet
+    "PERF",   # Perflint
+    "E", "W", # pycodestyle
+    "F",      # Pyflakes
+    "PGH",    # pygrep-hooks
+    "PL",     # Pylint
+    "UP",     # pyupgrade
+    "FURB",   # refurb
+    "RUF",    # Ruff-specific rules
+    "TRY",    # tryceratops
+]
+
+ignore = [
+    "Q000",    # replaces all single quotes to double quotes
+    "COM812",  # missing-trailing-comma, conflicts with formatter that fixes that
+    "PD901",   # "df" is the standard name for a DataFrame
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = [
+    "S101",    # asserts are necessary in tests
+    "ANN",     # no annotations needed for tests and fixtures
+    "ARG",     # fixtures are requested for their side effects
+    "FBT",     # boolean arguments in parametrized tests
+    "INP001",  # test files are not modules
+    "PLR2004", # magic values in asserts
+    "SLF001",  # tests may touch private members
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 5
+
+[tool.ruff.lint.pylint]
+max-nested-blocks = 3
+
+[tool.ruff.format]
+indent-style = "space"
+line-ending = "lf"
+quote-style = "double"

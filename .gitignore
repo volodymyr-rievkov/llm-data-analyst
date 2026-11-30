@@ -3,7 +3,5 @@
 __pycache__/
 
 .tokensave/
-.claude/settings.local.json
-.claude/settings.json
-.claude/rules/
+.claude/
 .coverage
