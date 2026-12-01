@@ -18,3 +18,13 @@ class SettingsFactory(ModelFactory[Settings]):
     chart_top_n = 15
     scatter_max_points = 2000
     max_charts = 3
+    groq_base_url = "https://api.groq.com/openai/v1"
+    model = "openai/gpt-oss-120b"
+    reasoning_effort = "low"
+    llm_timeout_s = 20.0
+    agent_timeout_s = 45.0
+    rate_limit_retry_max_s = 15.0
+    max_steps = 6
+    max_tool_calls_per_step = 4
+    history_messages = 10
+    max_message_chars = 2000
