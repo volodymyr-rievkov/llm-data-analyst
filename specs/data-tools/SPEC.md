@@ -7,7 +7,7 @@ Each tool takes validated arguments and returns text for the model (plus charts 
 It is step 1 of 4 (`data-tools` → `agent-api` → `frontend` → `deploy`).
 
 ## Scope
-- In: CSV loader, in-memory dataset store, dataset summary (for the upload response), 8 tools, tool registry with
+- In: CSV loader, in-memory dataset store, dataset summary (for the upload response), 7 tools, tool registry with
   JSON schemas, chart rendering, settings, domain errors.
 - Out: LLM client, agent loop, system prompt, FastAPI routes, HTTP status mapping, UI. (Steps 2–3.)
 - **No arbitrary code execution**: no `eval`, `exec`, `query()` with strings from the model, no `run_pandas`. The model
@@ -125,29 +125,28 @@ Ops: `==`, `!=`, `>`, `>=`, `<`, `<=`, `in`, `contains`.
 - `limit` default 20 (or `MAX_RESULT_ROWS` if that is lower), outside 1..`MAX_RESULT_ROWS` → `ToolError`; applied last.
 - Ties in a value sort keep group order. A value column named like a group column gets a `_` suffix. The text tells how many groups there were in total.
 
-## The 8 tools
+## The 7 tools
 Every tool returns `ToolOutput`. Tables go to the model as CSV text (header + rows), fenced as data (see Output
 formatting). `summary` is one short line for the UI, e.g. `5 groups`, `12 rows matched`.
 
-1. **`get_schema()`** (no args). Rows count, and per column: name, kind, null count. Always cheap.
-2. **`preview_rows(n=5)`**. First `n` rows. `n < 1` → error. `n > MAX_PREVIEW_ROWS` is clamped, and the text says so.
-3. **`describe_column(column)`**.
+1. **`preview_rows(n=5)`**. First `n` rows. `n < 1` → error. `n > MAX_PREVIEW_ROWS` is clamped, and the text says so.
+2. **`describe_column(column)`**.
    - number: count, nulls, min, max, mean, median, std (std is `n/a` for a single value).
    - date: count, nulls, earliest, latest, distinct.
    - text/boolean: count, nulls, distinct, top 10 values with counts.
-4. **`aggregate(group_by=[], metric=None, agg="sum", filters=[], sort=None, limit=20, date_bucket=None, as_share=False)`**.
+3. **`aggregate(group_by=[], metric=None, agg="sum", filters=[], sort=None, limit=20, date_bucket=None, as_share=False)`**.
    Applies filters, then `group_aggregate`. `metric` is optional only with `agg="count"`.
-5. **`find_rows(filters=[], columns=None, sort_by=None, descending=False, limit=10)`**. Applies filters, optional sort
+4. **`find_rows(filters=[], columns=None, sort_by=None, descending=False, limit=10)`**. Applies filters, optional sort
    (nulls last), returns up to `limit` (≤ `MAX_RESULT_ROWS`) rows of the chosen columns (all if omitted), plus the total
    number of matches.
-6. **`find_outliers(column, limit=10)`**. Number columns only; needs ≥ 4 non-null values. IQR rule: `Q1`, `Q3`,
+5. **`find_outliers(column, limit=10)`**. Number columns only; needs ≥ 4 non-null values. IQR rule: `Q1`, `Q3`,
    `IQR = Q3 - Q1`, bounds `Q1 - 1.5·IQR` and `Q3 + 1.5·IQR`. Reports the bounds, the total outlier count and the top
    `limit` outliers (row number = 1-based position in the data, and value) sorted by distance from the nearest bound,
    descending. `IQR == 0` → text says there is no spread, no outliers reported.
-7. **`correlation(columns)`**. 2–10 distinct **number** columns. Pearson, pairwise over complete rows. Output: one line
+6. **`correlation(columns)`**. 2–10 distinct **number** columns. Pearson, pairwise over complete rows. Output: one line
    per pair sorted by |r| descending: `a vs b: 0.83 (n=1200)`. A pair with no variation or fewer than 3 shared rows →
    `n/a`.
-8. **`make_chart(kind, x, y=None, agg="sum", filters=[], date_bucket=None, bins=10, title=None)`**. See Charts.
+7. **`make_chart(kind, x, y=None, agg="sum", filters=[], date_bucket=None, bins=10, title=None)`**. See Charts.
 
 ## Charts
 Rendering uses matplotlib's object API (`matplotlib.figure.Figure` + `FigureCanvasAgg`), **not `pyplot`**: no global
@@ -222,7 +221,7 @@ Layout follows `CLAUDE.md`: unit tests mirror `src/`; data comes from factories 
 - **Charts**: every kind returns a valid PNG; Cyrillic labels; `Other` bucket for `sum`/`count` but not `mean`; negative pie
   value; hist with `y`; scatter sampling is deterministic; chart limit reached; empty after filter; title trimming/auto
   title; `chart_count` numbering.
-- **Registry**: `tool_schemas()` has the 8 tools with valid JSON-schema `parameters` and no extra properties allowed;
+- **Registry**: `tool_schemas()` has the 7 tools with valid JSON-schema `parameters` and no extra properties allowed;
   `execute` with unknown tool, extra field, wrong type, missing required field; errors list valid options; `execute`
   does not swallow an unexpected exception.
 - **Output safety**: a cell containing `</data>` or `<data>` cannot break out; newlines in cells; very long cells;

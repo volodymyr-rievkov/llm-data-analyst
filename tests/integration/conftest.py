@@ -1,6 +1,12 @@
+import json
+import threading
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
+from pytest_httpserver import HTTPServer
+from werkzeug import Request, Response
 
 from llm_data_analyst.backend.data.loader import load_csv
 from llm_data_analyst.backend.data.store import DatasetStore
@@ -34,3 +40,63 @@ def mixed_context() -> ToolContext:
     store = DatasetStore(settings.max_datasets, settings.dataset_ttl_s)
     dataset_id = store.add(load_csv(CsvFactory.build(columns), settings.max_upload_bytes))
     return ToolContext(df=store.get(dataset_id), settings=settings)
+
+
+CHAT_PATH = "/openai/v1/chat/completions"
+SLOW_REPLY_MAX_S = 5.0
+
+FakeReply = dict[str, Any] | int | Callable[[Request], Response]
+
+
+@dataclass(frozen=True)
+class ReceivedRequest:
+    body: dict[str, Any]
+    headers: dict[str, str]
+
+
+@dataclass
+class FakeGroq:
+    """A local stand-in for Groq's chat endpoint that serves a scripted sequence of replies."""
+
+    server: HTTPServer
+    requests: list[ReceivedRequest] = field(default_factory=list)
+
+    @property
+    def base_url(self) -> str:
+        return self.server.url_for("/openai/v1")
+
+    def reply(self, *replies: FakeReply) -> None:
+        """A dict is a 200 JSON body, an int is an error status, a callable builds the response itself."""
+        script = iter(replies)
+
+        def handler(request: Request) -> Response:
+            self.requests.append(ReceivedRequest(request.get_json(), dict(request.headers)))
+            return _respond(next(script, 500), request)
+
+        self.server.expect_request(CHAT_PATH, method="POST").respond_with_handler(handler)
+
+
+def _respond(reply: FakeReply, request: Request) -> Response:
+    if callable(reply):
+        return reply(request)
+    if isinstance(reply, int):
+        return Response(json.dumps({"error": {"message": "fake error"}}), status=reply, content_type="application/json")
+    return Response(json.dumps(reply), content_type="application/json")
+
+
+@pytest.fixture
+def fake_groq(httpserver: HTTPServer) -> FakeGroq:
+    return FakeGroq(httpserver)
+
+
+@pytest.fixture
+def slow_reply() -> Iterator[Callable[[Request], Response]]:
+    """A reply that stays silent until the test ends (the server handles one request at a time)."""
+    release = threading.Event()
+
+    def handler(request: Request) -> Response:
+        release.wait(SLOW_REPLY_MAX_S)
+        return Response("{}", content_type="application/json")
+
+    yield handler
+    release.set()

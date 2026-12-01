@@ -4,13 +4,13 @@ import pytest
 
 from llm_data_analyst.backend.data.loader import load_csv
 from llm_data_analyst.backend.data.store import DatasetStore
+from llm_data_analyst.backend.data.summary import describe_dataset
 from llm_data_analyst.backend.domain.models import ToolContext
 from llm_data_analyst.backend.tools.registry import TOOLS, execute, tool_schemas
 from tests.shared.factories.config import SettingsFactory
 from tests.shared.factories.frames import CsvFactory
 
 ONE_CALL_PER_TOOL = [
-    ("get_schema", {}),
     ("preview_rows", {"n": 2}),
     ("describe_column", {"column": "Ціна"}),
     ("aggregate", {"group_by": ["Регіон"], "metric": "Кількість", "agg": "sum"}),
@@ -39,12 +39,24 @@ def test_every_tool_works_on_a_stored_cyrillic_dataset(
     assert output.summary
 
 
-def test_the_schema_reports_the_kinds_the_loader_found(sales_context: ToolContext) -> None:
-    lines = run(sales_context, "get_schema", {})
+def test_the_dataset_summary_reports_the_kinds_the_loader_found(sales_context: ToolContext) -> None:
+    info = describe_dataset(sales_context.df)
 
-    assert lines[0] == "rows: 12"
-    assert lines[2:7] == ["name,kind,nulls", "Регіон,text,0", "Товар,text,0", "Кількість,number,0", "Ціна,number,0"]
-    assert lines[7] == "Дата,date,0"
+    assert info.rows == 12
+    assert [(c.name, c.kind) for c in info.columns] == [
+        ("Регіон", "text"),
+        ("Товар", "text"),
+        ("Кількість", "number"),
+        ("Ціна", "number"),
+        ("Дата", "date"),
+    ]
+
+
+def test_the_dataset_summary_reports_boolean_and_number_columns_with_empty_cells(mixed_context: ToolContext) -> None:
+    kinds = {c.name: c.kind for c in describe_dataset(mixed_context.df).columns}
+
+    assert kinds["flag"] == "boolean"
+    assert kinds["score"] == "number"
 
 
 def test_preview_shows_the_first_rows_with_decimal_commas_read_as_numbers(sales_context: ToolContext) -> None:
@@ -109,7 +121,7 @@ def test_an_unknown_tool_is_an_error_listing_the_real_tools(sales_context: ToolC
     output = execute("drop_table", {}, sales_context)
 
     assert output.is_error
-    assert "get_schema" in output.text
+    assert "preview_rows" in output.text
 
 
 def test_arguments_the_model_got_wrong_come_back_as_a_readable_error(sales_context: ToolContext) -> None:
@@ -174,8 +186,6 @@ SUCCESS_CASES: list[tuple[str, dict[str, Any], str]] = [
     ("aggregate", {"group_by": ["grp", "flag"], "metric": "score"}, "x,true,1"),
     ("aggregate", {"metric": "score"}, "sum_score"),
     ("aggregate", {"group_by": ["score"], "agg": "count"}, "groups: 5"),
-    ("get_schema", {}, "score,number,1"),
-    ("get_schema", {}, "flag,boolean,1"),
     ("preview_rows", {"n": 500}, "n was limited to 20 (the most rows a preview shows)."),
     ("describe_column", {"column": "flag"}, "distinct: 2"),
     ("describe_column", {"column": "name"}, "nulls: 1"),

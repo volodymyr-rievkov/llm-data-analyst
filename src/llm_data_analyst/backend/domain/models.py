@@ -43,3 +43,37 @@ class ToolContext:
     df: pd.DataFrame
     settings: Settings
     chart_count: int = 0  # charts already made for the current question
+
+
+@dataclass(frozen=True)
+class ChatMessage:
+    role: Literal["user", "assistant"]
+    content: str
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    id: str
+    name: str
+    arguments: str  # raw JSON text from the model
+
+
+@dataclass(frozen=True)
+class AssistantTurn:
+    content: str | None
+    tool_calls: list[ToolCall] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class StepRecord:
+    tool: str
+    args: dict[str, Any]
+    summary: str
+    is_error: bool
+
+
+@dataclass(frozen=True)
+class AgentResult:
+    answer: str
+    steps: list[StepRecord]
+    charts: list[Chart]

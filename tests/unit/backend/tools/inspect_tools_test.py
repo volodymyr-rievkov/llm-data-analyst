@@ -4,63 +4,14 @@ import pytest
 from llm_data_analyst.backend.domain.errors import ToolError
 from llm_data_analyst.backend.tools.inspect_tools import (
     DESCRIBE_COLUMN,
-    GET_SCHEMA,
     PREVIEW_ROWS,
     DescribeColumnArgs,
     PreviewRowsArgs,
     describe_column,
-    get_schema,
     preview_rows,
 )
-from llm_data_analyst.backend.tools.tool import NoArgs
 from tests.shared.factories.context import ToolContextFactory
 from tests.shared.factories.frames import DataFrameFactory
-
-# --- get_schema ---------------------------------------------------------------------------------
-
-
-def test_get_schema_lists_rows_and_every_column_with_kind_and_nulls() -> None:
-    output = get_schema(ToolContextFactory.build(), NoArgs())
-
-    assert output.text.splitlines() == [
-        "rows: 8",
-        "<data>",
-        "name,kind,nulls",
-        "region,text,1",
-        "product,text,1",
-        "qty,number,0",
-        "price,number,1",
-        "day,date,0",
-        "</data>",
-    ]
-    assert output.summary == "8 rows, 5 columns"
-    assert not output.is_error
-    assert output.charts == []
-
-
-def test_get_schema_lists_every_column_even_beyond_the_row_cap() -> None:
-    df = DataFrameFactory.build({f"c{i}": [1] for i in range(60)})
-
-    output = get_schema(ToolContextFactory.build(df, max_result_rows=4), NoArgs())
-
-    assert "c59,number,0" in output.text
-    assert "truncated" not in output.text
-
-
-def test_get_schema_notes_when_the_columns_do_not_fit_the_character_cap() -> None:
-    df = DataFrameFactory.build({f"c{i}": [1] for i in range(60)})
-
-    output = get_schema(ToolContextFactory.build(df, max_result_chars=200), NoArgs())
-
-    assert len(output.text) <= 200
-    assert "of 60 rows]" in output.text.splitlines()[-1]
-    assert output.text.splitlines()[-2] == "</data>"
-
-
-def test_get_schema_takes_no_arguments() -> None:
-    with pytest.raises(pydantic.ValidationError):
-        NoArgs.model_validate({"unexpected": 1})
-
 
 # --- preview_rows -------------------------------------------------------------------------------
 
@@ -142,11 +93,6 @@ def test_describe_column_with_an_unknown_name_is_a_tool_error() -> None:
 # --- registration -------------------------------------------------------------------------------
 
 
-def test_the_three_tools_are_named_and_described_for_the_model() -> None:
-    assert [tool.name for tool in (GET_SCHEMA, PREVIEW_ROWS, DESCRIBE_COLUMN)] == [
-        "get_schema",
-        "preview_rows",
-        "describe_column",
-    ]
-    assert all(len(tool.description) > 20 for tool in (GET_SCHEMA, PREVIEW_ROWS, DESCRIBE_COLUMN))
-    assert GET_SCHEMA.args_model is NoArgs
+def test_the_two_tools_are_named_and_described_for_the_model() -> None:
+    assert [tool.name for tool in (PREVIEW_ROWS, DESCRIBE_COLUMN)] == ["preview_rows", "describe_column"]
+    assert all(len(tool.description) > 20 for tool in (PREVIEW_ROWS, DESCRIBE_COLUMN))
