@@ -192,6 +192,8 @@ API schemas (`api/schemas.py`, pydantic): `MessageIn(role, content)`, `MessagesR
 `AssistantTurn.content` is the reply text (or `None`); `tool_calls[*].arguments` is the raw JSON text exactly as the model
 produced it.
 
+**Changed by `specs/answer-quality/SPEC.md` (A2):** `tools == []` sends no `tools` and no `tool_choice`.
+
 ### Groq adapter (`GroqClient`)
 - `POST {base_url}/chat/completions` (`base_url` with trailing `/` stripped) with `Authorization: Bearer <key>`, body:
   `model`, `messages`, `tools`, `tool_choice: "auto"`, `temperature: 0`, `reasoning_effort` (omitted when `None`).
@@ -216,6 +218,8 @@ produced it.
 
 ## Agent loop (`run_agent`)
 Output `AgentResult`: `answer`, `steps`, `charts`.
+**Changed by `specs/answer-quality/SPEC.md` (A4–A6):** after the loop, a language check (one LLM call, setting
+`ANSWER_LANGUAGE_CHECK`) may replace the answer; one deadline covers both.
 
 1. `messages = [system message] + conversation (as {"role", "content"} dicts)`. The system message is built with
    `build_system_prompt` from `describe_dataset(df)`. A **step** = one `complete()` call. At most `MAX_STEPS` steps.
@@ -262,6 +266,8 @@ STEP_LIMIT_ANSWER = "I could not answer within {steps} steps. Try rephrasing or 
 (`TOOL_LIMIT_TEXT` does not contain the limit number, so the constant can be compared as is.)
 
 ## System prompt (`build_system_prompt(rows, columns)`, English, language-agnostic)
+**Changed by `specs/answer-quality/SPEC.md` (A1):** new `RULE_CHARTS` and `RULE_STYLE` texts; `RULE_STYLE` moves after the
+dataset block (last). The texts and order below are the old ones.
 Built from these constants (module level in `agent/prompts.py`), joined by a blank line, then the dataset block:
 ```python
 RULE_ROLE = "You are a data analyst for ONE uploaded dataset. Answer the user's questions about it using the tools."
@@ -340,6 +346,8 @@ are logged by class name only. A new `AnalystError` subclass inherits the status
 | `MAX_TOOL_CALLS_PER_STEP` | `int`, `gt=0` | 4 | handled tool calls per LLM reply |
 | `HISTORY_MESSAGES` | `int`, `gt=0` | 10 | last N chat messages sent to the model |
 | `MAX_MESSAGE_CHARS` | `int`, `gt=0` | 2000 | longest new (last) user message; older messages are cut to it |
+
+**Changed by `specs/answer-quality/SPEC.md` (A6):** new setting `ANSWER_LANGUAGE_CHECK` (`bool`, default `True`).
 
 `AGENT_TIMEOUT_S` must be ≥ `LLM_TIMEOUT_S` (a pydantic `model_validator(mode="after")`). Floats let tests use small values
 like `0.05`. `GROQ_BASE_URL` validation: must start with `http://` or `https://` and have a host (lab 8 has the same check).
