@@ -4,17 +4,16 @@ import pandas as pd
 from pydantic import Field
 
 from llm_data_analyst.backend.data.kinds import column_kind
+from llm_data_analyst.backend.data.summary import PREVIEW_ROWS as DEFAULT_PREVIEW_ROWS
 from llm_data_analyst.backend.domain.models import ToolContext, ToolOutput
 from llm_data_analyst.backend.tools.column_stats import describe_series
 from llm_data_analyst.backend.tools.columns import resolve_column
 from llm_data_analyst.backend.tools.formatting import format_table
 from llm_data_analyst.backend.tools.tool import NoArgs, Tool, ToolArgs
 
-_DEFAULT_PREVIEW_ROWS = 5
-
 
 class PreviewRowsArgs(ToolArgs):
-    n: int = Field(default=_DEFAULT_PREVIEW_ROWS, ge=1, description="How many rows from the top of the table to show.")
+    n: int = Field(default=DEFAULT_PREVIEW_ROWS, ge=1, description="How many rows from the top of the table to show.")
 
 
 class DescribeColumnArgs(ToolArgs):
@@ -25,16 +24,16 @@ def get_schema(ctx: ToolContext, args: NoArgs) -> ToolOutput:  # noqa: ARG001
     columns = [(str(name), column_kind(ctx.df[name]), int(ctx.df[name].isna().sum())) for name in ctx.df.columns]
     table = pd.DataFrame(columns, columns=pd.Index(["name", "kind", "nulls"]))
     return ToolOutput(
-        text=f"rows: {len(ctx.df)}\n{format_table(table, ctx.settings)}",
+        text=format_table(table, ctx.settings, prefix=f"rows: {len(ctx.df)}\n", max_rows=len(table)),
         summary=f"{len(ctx.df)} rows, {len(ctx.df.columns)} columns",
     )
 
 
 def preview_rows(ctx: ToolContext, args: PreviewRowsArgs) -> ToolOutput:
     shown = min(args.n, ctx.settings.max_preview_rows)
-    table = format_table(ctx.df.head(shown), ctx.settings)
     note = f"n was limited to {shown} (the most rows a preview shows).\n" if shown < args.n else ""
-    return ToolOutput(text=note + table, summary=f"{min(shown, len(ctx.df))} rows")
+    table = format_table(ctx.df.head(shown), ctx.settings, prefix=note)
+    return ToolOutput(text=table, summary=f"{min(shown, len(ctx.df))} rows")
 
 
 def describe_column(ctx: ToolContext, args: DescribeColumnArgs) -> ToolOutput:

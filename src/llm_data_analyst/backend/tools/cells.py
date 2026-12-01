@@ -15,14 +15,16 @@ _BREAK_CHARS = "".join(chr(code) for code in _BREAK_CODES)
 # CR LF is matched first, so a Windows line break becomes one space and not two.
 _LINE_BREAKS = re.compile(f"{chr(0x0D)}{chr(0x0A)}|[{_BREAK_CHARS}]")
 _ELLIPSIS = "…"
-_DECIMALS = 4
+DECIMALS = 4
+NAME_CHARS = 60
+NOT_AVAILABLE = "n/a"
 
 
 def format_number(value: float) -> str:
-    """Round to 4 decimals and drop trailing zeros, so 3.0 reads `3`."""
+    """Round to the shared number of decimals and drop trailing zeros, so 3.0 reads `3`."""
     if not math.isfinite(value):
         return str(value)
-    text = f"{value:.{_DECIMALS}f}".rstrip("0").rstrip(".")
+    text = f"{value:.{DECIMALS}f}".rstrip("0").rstrip(".")
     return "0" if text in {"", "-0"} else text
 
 

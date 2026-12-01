@@ -12,10 +12,10 @@ from matplotlib.figure import Figure
 OTHER_LABEL = "Other"
 
 _FIGURE_INCHES = (8, 5)
-_DPI = 100  # 8 x 5 inches at 100 dpi is 800 x 500 pixels
+_DPI = 100  # the picture size is the figure size in inches times this
 _MAX_TICKS = 12
 _MAX_LABEL_CHARS = 24
-_MAX_TITLE_CHARS = 100
+MAX_TITLE_CHARS = 100
 _ROTATE_ABOVE = 6
 
 _SURFACE = "#ffffff"
@@ -55,7 +55,7 @@ def render_pie(categories: Sequence[str], values: Sequence[float], labels: Label
     axes.pie(
         values, colors=colors, startangle=90, counterclock=False, wedgeprops={"edgecolor": _SURFACE, "linewidth": 2}
     )
-    axes.set_title(_short(labels.title, _MAX_TITLE_CHARS), color=_INK, loc="left")
+    axes.set_title(_short(labels.title, MAX_TITLE_CHARS), color=_INK, loc="left")
     total = math.fsum(values)
     names = [
         f"{_short(name, _MAX_LABEL_CHARS)} ({value / total:.0%})"
@@ -92,9 +92,9 @@ def _canvas(labels: Labels) -> tuple[Figure, Axes]:
     """A white figure with one quiet axes: no top/right frame, a light grid, soft axis text."""
     figure = _figure()
     axes = figure.subplots()
-    axes.set_title(_short(labels.title, _MAX_TITLE_CHARS), color=_INK, loc="left")
-    axes.set_xlabel(_short(labels.x, _MAX_TITLE_CHARS), color=_INK_SOFT)
-    axes.set_ylabel(_short(labels.y, _MAX_TITLE_CHARS), color=_INK_SOFT)
+    axes.set_title(_short(labels.title, MAX_TITLE_CHARS), color=_INK, loc="left")
+    axes.set_xlabel(_short(labels.x, MAX_TITLE_CHARS), color=_INK_SOFT)
+    axes.set_ylabel(_short(labels.y, MAX_TITLE_CHARS), color=_INK_SOFT)
     axes.set_axisbelow(True)
     axes.grid(axis="y", color=_GRID, linewidth=1)
     axes.tick_params(colors=_INK_SOFT)

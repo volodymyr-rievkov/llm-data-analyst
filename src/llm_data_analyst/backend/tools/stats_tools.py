@@ -11,7 +11,7 @@ from llm_data_analyst.backend.data.kinds import column_kind
 from llm_data_analyst.backend.data.stats import pearson
 from llm_data_analyst.backend.domain.errors import ToolError
 from llm_data_analyst.backend.domain.models import ToolContext, ToolOutput
-from llm_data_analyst.backend.tools.cells import format_cell, format_number
+from llm_data_analyst.backend.tools.cells import NAME_CHARS, NOT_AVAILABLE, format_cell, format_number
 from llm_data_analyst.backend.tools.columns import resolve_column
 from llm_data_analyst.backend.tools.formatting import fence_text, format_table
 from llm_data_analyst.backend.tools.limits import resolve_limit
@@ -21,12 +21,13 @@ _DEFAULT_OUTLIER_LIMIT = 10
 _MIN_OUTLIER_VALUES = 4
 _IQR_FACTOR = 1.5
 _NO_SPREAD = "There is no spread (Q1 equals Q3), so no outliers are reported."
-_NOT_AVAILABLE = "n/a"
 
 
 class FindOutliersArgs(ToolArgs):
     column: str = Field(description="Number column to check for unusually high or low values.")
-    limit: int | None = Field(default=None, ge=1, description="Most outliers to list (default 10).")
+    limit: int | None = Field(
+        default=None, ge=1, description="Most outliers to list. Leave empty for the usual number."
+    )
 
 
 class CorrelationArgs(ToolArgs):
@@ -73,9 +74,10 @@ def find_outliers(ctx: ToolContext, args: FindOutliersArgs) -> ToolOutput:
         return ToolOutput(text="\n".join([*lines, _NO_SPREAD]), summary=f"no spread in {label}")
     found = _outliers(values, fences)
     lines += [_bounds_line(fences), f"outliers: {len(found)}"]
+    text = "\n".join(lines)
     if not found.empty:
-        lines.append(format_table(found.head(limit), ctx.settings, total=len(found)))
-    return ToolOutput(text="\n".join(lines), summary=f"{len(found)} outliers in {label}")
+        text = format_table(found.head(limit), ctx.settings, total=len(found), prefix=f"{text}\n")
+    return ToolOutput(text=text, summary=f"{len(found)} outliers in {label}")
 
 
 def _outliers(values: pd.Series, fences: _Fences) -> pd.DataFrame:
@@ -113,7 +115,7 @@ def _pair_line(ctx: ToolContext, first: str, second: str) -> tuple[float | None,
     """The Pearson correlation of two columns over the rows where both have a value, and its report line."""
     shared = ctx.df[[first, second]].dropna().astype("float64")
     r = pearson(shared)
-    shown = _NOT_AVAILABLE if r is None else format_number(r)
+    shown = NOT_AVAILABLE if r is None else format_number(r)
     limit = ctx.settings.max_cell_chars
     return r, f"{format_cell(first, limit)} vs {format_cell(second, limit)}: {shown} (n={len(shared)})"
 
@@ -130,12 +132,12 @@ def _number_column(df: pd.DataFrame, requested: str) -> str:
 
 
 def _not_a_number_column(name: str, kind: str) -> ToolError:
-    return ToolError(f"'{format_cell(name, 60)}' is a {kind} column. This tool needs number columns.")
+    return ToolError(f"'{format_cell(name, NAME_CHARS)}' is a {kind} column. This tool needs number columns.")
 
 
 def _too_few_values(name: str) -> ToolError:
     return ToolError(
-        f"Column '{format_cell(name, 60)}' needs at least {_MIN_OUTLIER_VALUES} values that are not empty."
+        f"Column '{format_cell(name, NAME_CHARS)}' needs at least {_MIN_OUTLIER_VALUES} values that are not empty."
     )
 
 

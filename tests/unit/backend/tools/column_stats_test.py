@@ -116,3 +116,13 @@ def test_values_and_names_from_the_file_cannot_break_the_data_fence() -> None:
     assert text.count("</data>") == 1
     assert text.count("<data>") == 1
     assert text.splitlines()[0] == "column: evil (text)"
+
+
+def test_a_text_column_report_fits_the_character_cap_with_its_header_in_front() -> None:
+    series = pd.Series([f"{'v' * 30}{i}" for i in range(12)], name="t")
+
+    text = describe_series("t", series, SettingsFactory.build(max_result_chars=140))
+
+    assert text.startswith("column: t (text)\ncount: 12\nnulls: 0\ndistinct: 12\ntop values:\n<data>")
+    assert len(text) <= 140
+    assert "\n</data>" in text

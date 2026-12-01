@@ -11,7 +11,7 @@ from tests.shared.factories.frames import DataFrameFactory
 
 def matching_rows(column: str, op: Operator, value: Any) -> list[int]:
     df = DataFrameFactory.typed()
-    return apply_filters(df, [Filter(column=column, op=op, value=value)]).index.tolist()
+    return apply_filters(df, [Filter(column=column, operator=op, value=value)]).index.tolist()
 
 
 # --- number -------------------------------------------------------------------------------------
@@ -123,9 +123,9 @@ def test_text_filters(op: Operator, value: Any, rows: list[int]) -> None:
 
 
 def test_numbers_are_matched_as_text_in_a_text_column() -> None:
-    df = pd.DataFrame({"code": pd.Series(["7", "7.5", "x"], dtype="str")})
+    df = DataFrameFactory.build({"code": pd.Series(["7", "7.5", "x"], dtype="str")})
 
-    assert apply_filters(df, [Filter(column="code", op="in", value=[7, 7.5])]).index.tolist() == [0, 1]
+    assert apply_filters(df, [Filter(column="code", operator="in", value=[7, 7.5])]).index.tolist() == [0, 1]
 
 
 def test_a_boolean_value_is_not_text() -> None:
@@ -182,7 +182,7 @@ def test_other_operators_reject_a_list() -> None:
 
 def test_filters_are_combined_with_and() -> None:
     df = DataFrameFactory.typed()
-    filters = [Filter(column="age", op=">", value=20), Filter(column="ok", op="==", value=True)]
+    filters = [Filter(column="age", operator=">", value=20), Filter(column="ok", operator="==", value=True)]
 
     assert apply_filters(df, filters).index.tolist() == [0, 2]
 
@@ -214,13 +214,18 @@ def test_an_unknown_column_is_a_tool_error() -> None:
 def test_the_input_frame_is_not_modified() -> None:
     df = DataFrameFactory.typed()
 
-    apply_filters(df, [Filter(column="age", op=">", value=100)])
+    apply_filters(df, [Filter(column="age", operator=">", value=100)])
 
     assert len(df) == 4
 
 
 def test_unknown_operators_and_extra_fields_are_rejected_by_the_model() -> None:
     with pytest.raises(pydantic.ValidationError):
-        Filter.model_validate({"column": "age", "op": "like", "value": 1})
+        Filter.model_validate({"column": "age", "operator": "like", "value": 1})
     with pytest.raises(pydantic.ValidationError):
-        Filter.model_validate({"column": "age", "op": "==", "value": 1, "extra": 1})
+        Filter.model_validate({"column": "age", "operator": "==", "value": 1, "extra": 1})
+
+
+def test_a_single_equals_sign_means_equals() -> None:
+    assert matching_rows("age", "=", 30) == matching_rows("age", "==", 30)
+    assert matching_rows("age", "=", 30) != []

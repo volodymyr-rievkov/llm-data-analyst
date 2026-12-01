@@ -1,5 +1,6 @@
 import csv
 import io
+from collections.abc import Mapping
 from typing import Any
 
 import pandas as pd
@@ -61,7 +62,7 @@ class DataFrameFactory:
     """Builds a small typed DataFrame, like the loader would return."""
 
     @classmethod
-    def build(cls, columns: dict[str, list[Any]] | None = None) -> pd.DataFrame:
+    def build(cls, columns: Mapping[str, Any] | None = None) -> pd.DataFrame:
         return pd.DataFrame(CsvFactory.default_columns if columns is None else columns)
 
     @classmethod

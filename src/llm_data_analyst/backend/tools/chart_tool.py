@@ -1,7 +1,7 @@
 """The make_chart tool: prepares the numbers for one chart, draws it and tells the model what was plotted."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 import pandas as pd
@@ -16,7 +16,7 @@ from llm_data_analyst.backend.data.kinds import column_kind
 from llm_data_analyst.backend.data.stats import pearson
 from llm_data_analyst.backend.domain.errors import ToolError
 from llm_data_analyst.backend.domain.models import Chart, ToolContext, ToolOutput
-from llm_data_analyst.backend.tools.cells import format_cell, format_number
+from llm_data_analyst.backend.tools.cells import NAME_CHARS, NOT_AVAILABLE, format_cell, format_number
 from llm_data_analyst.backend.tools.columns import resolve_column
 from llm_data_analyst.backend.tools.filters import Filter, apply_filters
 from llm_data_analyst.backend.tools.formatting import format_table
@@ -25,9 +25,6 @@ from llm_data_analyst.backend.tools.tool import Tool, ToolArgs
 
 ChartKind = Literal["bar", "line", "pie", "hist", "scatter"]
 
-_MAX_TITLE_CHARS = 100
-_NAME_CHARS = 60
-_NOT_AVAILABLE = "n/a"
 _ALLOWED_X_KINDS = {
     "line": ("date", "number"),
     "pie": ("text", "boolean", "date"),
@@ -69,8 +66,11 @@ class _Request:
 
 @dataclass(frozen=True)
 class _Plot:
+    """The picture plus the plotted numbers: a note, then a table (or the note alone when there is none)."""
+
     png: bytes
-    detail: str  # the plotted numbers, as the model should read them
+    note: str = ""
+    table: pd.DataFrame | None = None
 
 
 def make_chart(ctx: ToolContext, args: ChartArgs) -> ToolOutput:
@@ -83,8 +83,9 @@ def make_chart(ctx: ToolContext, args: ChartArgs) -> ToolOutput:
     plot = _PLOTTERS[args.kind](request)
     number = ctx.chart_count + 1
     description = _describe(request)
+    lead = f"Chart #{number} created: {args.kind}, {description}\n{plot.note}"
     return ToolOutput(
-        text=f"Chart #{number} created: {args.kind}, {description}\n{plot.detail}",
+        text=lead if plot.table is None else format_table(plot.table, ctx.settings, prefix=lead),
         summary=f"{args.kind} chart: {description}",
         charts=[Chart(id=number, title=request.labels.title, png=plot.png)],
     )
@@ -93,10 +94,10 @@ def make_chart(ctx: ToolContext, args: ChartArgs) -> ToolOutput:
 def _make_request(rows: pd.DataFrame, args: ChartArgs, settings: Settings) -> _Request:
     x = resolve_column(rows, args.x)
     y = None if args.y is None else resolve_column(rows, args.y)
-    request = _Request(rows, args, x, y, Labels(title=""), settings)
-    title = (args.title or "").strip()[:_MAX_TITLE_CHARS] or _describe(request)
+    request = _Request(rows, args, x, y, Labels(title=""), settings)  # names only; the labels are filled next
+    title = (args.title or "").strip()[: render.MAX_TITLE_CHARS] or _describe(request)
     labels = Labels(title=title, x=_clean(x), y=_value_label(request))
-    return _Request(rows, args, x, y, labels, settings)
+    return replace(request, labels=labels)
 
 
 # --- one function per chart kind ----------------------------------------------------------------
@@ -104,13 +105,13 @@ def _make_request(rows: pd.DataFrame, args: ChartArgs, settings: Settings) -> _R
 
 def _plot_bar(request: _Request) -> _Plot:
     series = _series(request, _group_table(request))
-    return _Plot(render.render_bar(series.categories, series.amounts, request.labels), _series_detail(series, request))
+    return _grouped_plot(render.render_bar(series.categories, series.amounts, request.labels), series)
 
 
 def _plot_line(request: _Request) -> _Plot:
     _check_x_kind(request)
     series = _series(request, _group_table(request), chronological=True)
-    return _Plot(render.render_line(series.categories, series.amounts, request.labels), _series_detail(series, request))
+    return _grouped_plot(render.render_line(series.categories, series.amounts, request.labels), series)
 
 
 def _plot_pie(request: _Request) -> _Plot:
@@ -118,7 +119,7 @@ def _plot_pie(request: _Request) -> _Plot:
     table = _group_table(request)
     _check_pie_values(table[table.columns[-1]])
     series = _series(request, table)
-    return _Plot(render.render_pie(series.categories, series.amounts, request.labels), _series_detail(series, request))
+    return _grouped_plot(render.render_pie(series.categories, series.amounts, request.labels), series)
 
 
 def _plot_hist(request: _Request) -> _Plot:
@@ -129,7 +130,7 @@ def _plot_hist(request: _Request) -> _Plot:
     if values.empty:
         raise _nothing_to_plot()
     png = render.render_hist(values.tolist(), request.args.bins, request.labels)
-    return _Plot(png, format_table(histogram_table(values, request.args.bins), request.settings))
+    return _Plot(png, table=histogram_table(values, request.args.bins))
 
 
 def _plot_scatter(request: _Request) -> _Plot:
@@ -142,7 +143,7 @@ def _plot_scatter(request: _Request) -> _Plot:
         raise _nothing_to_plot()
     shown = sample_pairs(pairs, request.settings.scatter_max_points)
     png = render.render_scatter(shown.iloc[:, 0].tolist(), shown.iloc[:, 1].tolist(), request.labels)
-    return _Plot(png, _scatter_detail(pairs, shown))
+    return _Plot(png, note=_scatter_detail(pairs, shown))
 
 
 _PLOTTERS: dict[str, Callable[[_Request], _Plot]] = {
@@ -159,6 +160,8 @@ _PLOTTERS: dict[str, Callable[[_Request], _Plot]] = {
 
 def _group_table(request: _Request) -> pd.DataFrame:
     """Every group, biggest first. Line charts over dates default to monthly buckets."""
+    if request.y is not None:
+        _check_kind(request.rows, request.y, ("number",), request.args.kind)
     bucket = request.args.date_bucket
     if bucket is None and request.args.kind == "line" and column_kind(request.rows[request.x]) == "date":
         bucket = "month"
@@ -167,10 +170,11 @@ def _group_table(request: _Request) -> pd.DataFrame:
 
 
 def _series(request: _Request, table: pd.DataFrame, *, chronological: bool = False) -> ChartSeries:
+    """Top-N groups, except a chronological series (a trend), which keeps every point."""
     series = build_series(
         table,
         agg=_agg(request),
-        limit=request.settings.chart_top_n,
+        limit=None if chronological else request.settings.chart_top_n,
         chronological=chronological,
         settings=request.settings,
     )
@@ -179,12 +183,11 @@ def _series(request: _Request, table: pd.DataFrame, *, chronological: bool = Fal
     return series
 
 
-def _series_detail(series: ChartSeries, request: _Request) -> str:
-    table = format_table(series.table, request.settings, total=len(series.table))
+def _grouped_plot(png: bytes, series: ChartSeries) -> _Plot:
     if series.hidden == 0:
-        return table
+        return _Plot(png, table=series.table)
     what = "merged into Other" if series.merged else "not shown"
-    return f"{series.hidden} more groups are {what}\n{table}"
+    return _Plot(png, note=f"{series.hidden} more groups are {what}\n", table=series.table)
 
 
 def _check_pie_values(values: pd.Series) -> None:
@@ -199,7 +202,7 @@ def _scatter_detail(pairs: pd.DataFrame, shown: pd.DataFrame) -> str:
     if len(shown) < len(pairs):
         points += f" (sampled from {len(pairs)})"
     r = pearson(pairs)
-    return f"{points}\npearson r: {_NOT_AVAILABLE if r is None else format_number(r)}"
+    return f"{points}\npearson r: {NOT_AVAILABLE if r is None else format_number(r)}"
 
 
 # --- naming -------------------------------------------------------------------------------------
@@ -228,7 +231,7 @@ def _describe(request: _Request) -> str:
 
 
 def _clean(name: str) -> str:
-    return format_cell(name, _NAME_CHARS)
+    return format_cell(name, NAME_CHARS)
 
 
 # --- checks -------------------------------------------------------------------------------------

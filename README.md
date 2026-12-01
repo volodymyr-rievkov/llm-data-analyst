@@ -26,7 +26,7 @@ The agent never runs code the model writes. It can only call eight fixed tools o
 | `find_outliers`, `correlation` | Unusual values; which number columns move together |
 | `make_chart` | A bar, line, pie, histogram or scatter chart (PNG) |
 
-- `data/` reads a CSV (UTF-8 or cp1251, `,` `;` tab or `|`, decimal commas) into typed columns and keeps datasets in memory.
+- `data/` reads a CSV (UTF-8 or cp1251, `,` `;` or tab, decimal commas) into typed columns and keeps datasets in memory.
 - `tools/registry.py` has `tool_schemas()` (the JSON schemas the model sees, built from the argument models) and
   `execute()` (bad arguments come back as an `error:` text the model can fix; real bugs still raise).
 - Cell values are untrusted: tool output wraps them in `<data>` tags and strips any tags found inside.

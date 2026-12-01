@@ -16,10 +16,11 @@ from llm_data_analyst.backend.tools.stats_tools import (
     find_outliers,
 )
 from tests.shared.factories.context import ToolContextFactory
+from tests.shared.factories.frames import DataFrameFactory
 
 
 def outliers(values: list[Any], **args: Any) -> list[str]:
-    df = pd.DataFrame({"v": pd.Series(values, dtype="Float64")})
+    df = DataFrameFactory.build({"v": pd.Series(values, dtype="Float64")})
     return find_outliers(ToolContextFactory.build(df), FindOutliersArgs(column="v", **args)).text.splitlines()
 
 
@@ -48,6 +49,18 @@ def test_outliers_on_both_sides_are_sorted_by_distance_from_the_nearest_bound() 
 
     assert lines[3] == "outliers: 2"
     assert lines[6:8] == ["11,100", "1,-50"]
+
+
+def test_the_outlier_text_fits_the_character_cap_with_its_lines_in_front() -> None:
+    # 1..9 are the outliers of a column of about 1000s, so the table is long enough to need the cap.
+    df = DataFrameFactory.build({"v": pd.Series([*range(1, 10), *range(1000, 1040)], dtype="Float64")})
+    ctx = ToolContextFactory.build(df, max_result_chars=140)
+
+    text = find_outliers(ctx, FindOutliersArgs(column="v", limit=9)).text
+
+    assert text.startswith("column: v\nq1: ")
+    assert len(text) <= 140
+    assert "\n</data>" in text
 
 
 def test_equally_far_outliers_are_listed_by_row_number() -> None:
@@ -107,14 +120,14 @@ def test_outliers_of_an_unknown_column_is_a_tool_error() -> None:
 
 
 def test_the_limit_is_checked_against_the_row_cap() -> None:
-    df = pd.DataFrame({"v": range(10)})
+    df = DataFrameFactory.build({"v": range(10)})
 
     with pytest.raises(ToolError, match="between 1 and 5"):
         find_outliers(ToolContextFactory.build(df, max_result_rows=5), FindOutliersArgs(column="v", limit=6))
 
 
 def test_the_column_name_is_shown_by_its_real_name_and_cleaned() -> None:
-    df = pd.DataFrame({"</data>Val": [1, 2, 3, 4]})
+    df = DataFrameFactory.build({"</data>Val": [1, 2, 3, 4]})
 
     output = find_outliers(ToolContextFactory.build(df), FindOutliersArgs(column="</DATA>VAL"))
 
@@ -122,7 +135,7 @@ def test_the_column_name_is_shown_by_its_real_name_and_cleaned() -> None:
 
 
 def test_the_summary_counts_outliers() -> None:
-    df = pd.DataFrame({"v": [*range(1, 10), 100]})
+    df = DataFrameFactory.build({"v": [*range(1, 10), 100]})
 
     output = find_outliers(ToolContextFactory.build(df), FindOutliersArgs(column="v"))
 
@@ -139,7 +152,7 @@ def test_outlier_arguments_the_schema_forbids(bad: dict[str, Any]) -> None:
 
 
 def run_correlation(columns: dict[str, list[Any]], names: list[str]) -> list[str]:
-    df = pd.DataFrame({name: pd.Series(values, dtype="Float64") for name, values in columns.items()})
+    df = DataFrameFactory.build({name: pd.Series(values, dtype="Float64") for name, values in columns.items()})
     return correlation(ToolContextFactory.build(df), CorrelationArgs(columns=names)).text.splitlines()
 
 
@@ -192,7 +205,7 @@ def test_columns_are_found_case_insensitively_and_shown_by_real_name() -> None:
 
 
 def test_the_summary_counts_pairs() -> None:
-    df = pd.DataFrame({"a": [1, 2, 3], "b": [1, 2, 3], "c": [3, 1, 2]})
+    df = DataFrameFactory.build({"a": [1, 2, 3], "b": [1, 2, 3], "c": [3, 1, 2]})
 
     output = correlation(ToolContextFactory.build(df), CorrelationArgs(columns=["a", "b", "c"]))
 
@@ -215,7 +228,7 @@ def test_correlation_with_an_unknown_column_is_a_tool_error() -> None:
 
 
 def test_names_from_the_file_cannot_break_the_data_fence() -> None:
-    df = pd.DataFrame({"</data>a": [1, 2, 3], "b<data>": [3, 1, 2]})
+    df = DataFrameFactory.build({"</data>a": [1, 2, 3], "b<data>": [3, 1, 2]})
 
     text = correlation(ToolContextFactory.build(df), CorrelationArgs(columns=["</data>a", "b<data>"])).text
 
@@ -225,7 +238,7 @@ def test_names_from_the_file_cannot_break_the_data_fence() -> None:
 
 def test_a_long_listing_is_cut_to_the_character_cap() -> None:
     names = [f"column_{i}" for i in range(6)]
-    df = pd.DataFrame({name: [1.0, 2.0, 4.0 + i] for i, name in enumerate(names)})
+    df = DataFrameFactory.build({name: [1.0, 2.0, 4.0 + i] for i, name in enumerate(names)})
 
     text = correlation(ToolContextFactory.build(df, max_result_chars=100), CorrelationArgs(columns=names)).text
 

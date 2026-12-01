@@ -2,7 +2,6 @@
 
 from typing import Any
 
-import pandas as pd
 import pydantic
 import pytest
 
@@ -17,13 +16,39 @@ from llm_data_analyst.backend.tools.query_tools import (
     find_rows,
 )
 from tests.shared.factories.context import ToolContextFactory
+from tests.shared.factories.frames import DataFrameFactory
 
 
 def keep(column: str, op: Any, value: Any) -> Filter:
-    return Filter(column=column, op=op, value=value)
+    return Filter(column=column, operator=op, value=value)
+
+
+def assert_fits_with_closed_fence(text: str, cap: int) -> None:
+    assert len(text) <= cap
+    assert "\n</data>" in text
 
 
 # --- aggregate ----------------------------------------------------------------------------------
+
+
+def test_aggregate_text_fits_the_character_cap_with_its_prefix() -> None:
+    df = DataFrameFactory.build({"name": [f"{'n' * 30}{i}" for i in range(30)], "v": list(range(30))})
+    ctx = ToolContextFactory.build(df, max_result_chars=200)
+
+    output = aggregate(ctx, AggregateArgs(group_by=["name"], metric="v", agg="sum"))
+
+    assert output.text.startswith("rows matched: 30\ngroups: 30\n<data>")
+    assert_fits_with_closed_fence(output.text, 200)
+
+
+def test_find_rows_text_fits_the_character_cap_with_its_prefix() -> None:
+    df = DataFrameFactory.build({f"{'c' * 40}{i}": [1] for i in range(10)})
+    ctx = ToolContextFactory.build(df, max_result_chars=150)
+
+    output = find_rows(ctx, FindRowsArgs())
+
+    assert output.text.startswith("rows matched: 1\n<data>")
+    assert_fits_with_closed_fence(output.text, 150)
 
 
 def test_aggregate_groups_and_reports_rows_and_groups() -> None:
@@ -126,7 +151,7 @@ def test_aggregate_arguments_have_the_documented_defaults() -> None:
         {"date_bucket": "week"},
         {"limit": 0},
         {"unexpected": 1},
-        {"filters": [{"column": "a", "op": "like", "value": 1}]},
+        {"filters": [{"column": "a", "operator": "like", "value": 1}]},
     ],
 )
 def test_aggregate_rejects_arguments_the_schema_forbids(bad: dict[str, Any]) -> None:
@@ -204,7 +229,7 @@ def test_find_rows_limit_cuts_the_rows_and_keeps_the_real_total() -> None:
 
 
 def test_find_rows_default_limit_is_ten() -> None:
-    df = pd.DataFrame({"a": range(30)})
+    df = DataFrameFactory.build({"a": range(30)})
 
     output = find_rows(ToolContextFactory.build(df), FindRowsArgs())
 

@@ -10,6 +10,7 @@ from llm_data_analyst.backend.domain.errors import ToolError
 from llm_data_analyst.backend.domain.models import ToolContext, ToolOutput
 from llm_data_analyst.backend.tools.chart_tool import CHART, ChartArgs, make_chart
 from tests.shared.factories.context import ToolContextFactory
+from tests.shared.factories.frames import DataFrameFactory
 from tests.shared.png import png_size
 
 
@@ -24,7 +25,7 @@ def lines(output: ToolOutput) -> list[str]:
 def many_groups(count: int = 6) -> pd.DataFrame:
     """Group g0 has the biggest total (count) down to the smallest."""
     names = [f"g{i}" for i in range(count) for _ in range(count - i)]
-    return pd.DataFrame({"name": names, "amount": range(len(names))})
+    return DataFrameFactory.build({"name": names, "amount": range(len(names))})
 
 
 # --- what comes back ----------------------------------------------------------------------------
@@ -71,7 +72,7 @@ def test_a_blank_title_falls_back_to_the_description() -> None:
 
 
 def test_filters_apply_before_plotting() -> None:
-    output = chart(kind="bar", x="region", y="qty", filters=[{"column": "product", "op": "==", "value": "a"}])
+    output = chart(kind="bar", x="region", y="qty", filters=[{"column": "product", "operator": "==", "value": "a"}])
 
     assert lines(output)[3:5] == ["N,4", "S,4"]
     assert "S,15" not in output.text
@@ -95,11 +96,11 @@ def test_one_chart_below_the_limit_is_allowed() -> None:
 
 def test_no_rows_after_filtering_is_a_tool_error() -> None:
     with pytest.raises(ToolError, match="no rows to plot"):
-        chart(kind="bar", x="region", filters=[{"column": "qty", "op": ">", "value": 1000}])
+        chart(kind="bar", x="region", filters=[{"column": "qty", "operator": ">", "value": 1000}])
 
 
 def test_groups_with_no_value_to_plot_is_a_tool_error() -> None:
-    df = pd.DataFrame({"g": pd.Series([None, None], dtype="str"), "v": [1, 2]})
+    df = DataFrameFactory.build({"g": pd.Series([None, None], dtype="str"), "v": [1, 2]})
 
     with pytest.raises(ToolError, match="no rows to plot"):
         chart(ToolContextFactory.build(df), kind="bar", x="g", y="v")
@@ -113,6 +114,22 @@ def test_an_unknown_column_is_a_tool_error() -> None:
 def test_a_text_y_for_a_sum_is_a_tool_error() -> None:
     with pytest.raises(ToolError, match="number"):
         chart(kind="bar", x="region", y="product")
+
+
+@pytest.mark.parametrize("kind", ["bar", "line", "pie"])
+def test_a_date_y_is_a_tool_error_not_a_crash(kind: str) -> None:
+    x = "region" if kind != "line" else "qty"
+
+    with pytest.raises(ToolError, match=r"number column, but 'day' is a date column"):
+        chart(kind=kind, x=x, y="day", agg="max")
+
+
+@pytest.mark.parametrize("kind", ["bar", "line", "pie"])
+def test_a_text_y_is_a_tool_error_even_when_counting(kind: str) -> None:
+    x = "region" if kind != "line" else "qty"
+
+    with pytest.raises(ToolError, match=r"number column, but 'product' is a text column"):
+        chart(kind=kind, x=x, y="product", agg="count")
 
 
 @pytest.mark.parametrize(
@@ -148,6 +165,16 @@ def test_a_mean_bar_drops_the_rest_instead_of_inventing_an_other_mean() -> None:
     assert "4 more groups are not shown" in lines(output)[1]
 
 
+def test_the_chart_text_fits_the_character_cap_with_its_lines_in_front() -> None:
+    df = DataFrameFactory.build({"name": [f"{'n' * 30}{i}" for i in range(12)], "v": range(12)})
+
+    text = chart(ToolContextFactory.build(df, chart_top_n=10, max_result_chars=250), kind="bar", x="name", y="v").text
+
+    assert text.startswith("Chart #1 created: bar, sum of v by name\n2 more groups are merged into Other\n")
+    assert len(text) <= 250
+    assert "\n</data>" in text
+
+
 def test_no_note_when_every_group_fits() -> None:
     assert "more groups" not in chart(kind="bar", x="region").text
 
@@ -166,6 +193,15 @@ def test_a_line_uses_the_requested_date_bucket() -> None:
     output = chart(kind="line", x="day", y="qty", date_bucket="year")
 
     assert lines(output)[3:5] == ["2024,25", "2025,11"]
+
+
+def test_a_line_keeps_every_point_even_beyond_the_top_n_and_has_no_other() -> None:
+    # 4 months on the sales frame; top N is 2, but a trend must not lose points or gain an "Other".
+    output = chart(ToolContextFactory.build(chart_top_n=2), kind="line", x="day", y="qty")
+
+    assert lines(output)[2:7] == ["day,sum_qty", "2024-01,10", "2024-02,7", "2024-03,8", "2025-01,11"]
+    assert "Other" not in output.text
+    assert "more groups" not in output.text
 
 
 def test_a_line_over_numbers_is_ordered_by_x() -> None:
@@ -195,14 +231,14 @@ def test_a_pie_over_numbers_is_a_tool_error() -> None:
 
 
 def test_a_negative_pie_value_is_a_tool_error() -> None:
-    df = pd.DataFrame({"g": ["a", "b"], "v": [5, -1]})
+    df = DataFrameFactory.build({"g": ["a", "b"], "v": [5, -1]})
 
     with pytest.raises(ToolError, match="negative"):
         chart(ToolContextFactory.build(df), kind="pie", x="g", y="v")
 
 
 def test_a_pie_that_adds_up_to_zero_is_a_tool_error() -> None:
-    df = pd.DataFrame({"g": ["a", "b"], "v": [0, 0]})
+    df = DataFrameFactory.build({"g": ["a", "b"], "v": [0, 0]})
 
     with pytest.raises(ToolError, match="more than zero"):
         chart(ToolContextFactory.build(df), kind="pie", x="g", y="v")
@@ -212,7 +248,7 @@ def test_a_pie_that_adds_up_to_zero_is_a_tool_error() -> None:
 
 
 def test_a_histogram_bins_a_number_column() -> None:
-    df = pd.DataFrame({"v": [1, 2, 2, 3, 3, 3, 9]})
+    df = DataFrameFactory.build({"v": [1, 2, 2, 3, 3, 3, 9]})
 
     output = chart(ToolContextFactory.build(df), kind="hist", x="v", bins=2)
 
@@ -235,7 +271,7 @@ def test_a_histogram_of_a_text_column_is_a_tool_error() -> None:
 
 
 def test_a_histogram_of_an_all_empty_column_is_a_tool_error() -> None:
-    df = pd.DataFrame({"v": pd.Series([None, None], dtype="Float64")})
+    df = DataFrameFactory.build({"v": pd.Series([None, None], dtype="Float64")})
 
     with pytest.raises(ToolError, match="no rows to plot"):
         chart(ToolContextFactory.build(df), kind="hist", x="v")
@@ -245,7 +281,7 @@ def test_a_histogram_of_an_all_empty_column_is_a_tool_error() -> None:
 
 
 def test_a_scatter_reports_the_points_and_pearson_r() -> None:
-    df = pd.DataFrame({"a": [1, 2, 3, 4], "b": [2, 4, 6, 8]})
+    df = DataFrameFactory.build({"a": [1, 2, 3, 4], "b": [2, 4, 6, 8]})
 
     output = chart(ToolContextFactory.build(df), kind="scatter", x="a", y="b")
 
@@ -259,7 +295,7 @@ def test_a_scatter_skips_rows_with_a_missing_value() -> None:
 
 
 def test_a_scatter_over_the_cap_is_sampled_and_says_so() -> None:
-    df = pd.DataFrame({"a": range(50), "b": range(50)})
+    df = DataFrameFactory.build({"a": range(50), "b": range(50)})
 
     output = chart(ToolContextFactory.build(df, scatter_max_points=10), kind="scatter", x="a", y="b")
 
@@ -267,7 +303,7 @@ def test_a_scatter_over_the_cap_is_sampled_and_says_so() -> None:
 
 
 def test_a_scatter_with_too_few_rows_for_r_says_n_a() -> None:
-    df = pd.DataFrame({"a": [1, 2], "b": [3, 4]})
+    df = DataFrameFactory.build({"a": [1, 2], "b": [3, 4]})
 
     assert lines(chart(ToolContextFactory.build(df), kind="scatter", x="a", y="b"))[2] == "pearson r: n/a"
 
@@ -285,7 +321,9 @@ def test_a_scatter_needs_number_columns() -> None:
 
 
 def test_a_scatter_with_no_complete_pairs_is_a_tool_error() -> None:
-    df = pd.DataFrame({"a": pd.Series([1, None], dtype="Float64"), "b": pd.Series([None, 2], dtype="Float64")})
+    df = DataFrameFactory.build(
+        {"a": pd.Series([1, None], dtype="Float64"), "b": pd.Series([None, 2], dtype="Float64")}
+    )
 
     with pytest.raises(ToolError, match="no rows to plot"):
         chart(ToolContextFactory.build(df), kind="scatter", x="a", y="b")

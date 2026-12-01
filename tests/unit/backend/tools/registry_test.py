@@ -1,4 +1,5 @@
 import json
+import re
 from typing import Any
 
 import pytest
@@ -10,6 +11,7 @@ from llm_data_analyst.backend.tools import registry
 from llm_data_analyst.backend.tools.registry import TOOLS, execute, tool_schemas
 from llm_data_analyst.backend.tools.tool import NoArgs, Tool
 from tests.shared.factories.context import ToolContextFactory
+from tests.shared.factories.frames import DataFrameFactory
 
 REFUSAL = "not today"
 TOOL_NAMES = [
@@ -51,6 +53,12 @@ def test_every_schema_forbids_extra_properties_at_every_level() -> None:
         parameters = schema["function"]["parameters"]
         assert parameters["additionalProperties"] is False
         assert all(d["additionalProperties"] is False for d in parameters.get("$defs", {}).values())
+
+
+def test_no_field_description_hardcodes_a_default_that_a_setting_controls() -> None:
+    text = json.dumps(tool_schemas())
+
+    assert not re.search(r"default \d", text)
 
 
 def test_the_schema_comes_from_the_arguments_model() -> None:
@@ -124,10 +132,10 @@ def test_a_missing_required_field_is_named() -> None:
 
 
 def test_an_invalid_operator_shows_the_valid_ones() -> None:
-    output = run("find_rows", {"filters": [{"column": "qty", "op": "eq", "value": 1}]})
+    output = run("find_rows", {"filters": [{"column": "qty", "operator": "eq", "value": 1}]})
 
     assert output.is_error
-    assert "filters.0.op" in output.text
+    assert "filters.0.operator" in output.text
     assert "'=='" in output.text
 
 
@@ -146,11 +154,31 @@ def test_a_tool_error_comes_back_as_an_error_output_with_its_message() -> None:
     assert "region" in output.text  # the real column names, so the model can retry
 
 
+def test_a_chart_with_a_date_y_comes_back_as_an_error_output() -> None:
+    output = run("make_chart", {"kind": "bar", "x": "region", "y": "day", "agg": "max"})
+
+    assert output.is_error
+    assert output.text.startswith("error: ")
+    assert "'day' is a date column" in output.text
+
+
 def test_the_summary_of_an_error_is_one_short_line() -> None:
     output = run("describe_column", {"column": "nope"})
 
     assert output.summary == "describe_column failed"
     assert "\n" not in output.summary
+
+
+def test_an_error_listing_hundreds_of_columns_stays_within_the_character_cap() -> None:
+    df = DataFrameFactory.build({f"column_{i}": [1] for i in range(300)})
+    ctx = ToolContextFactory.build(df, max_result_chars=500)
+
+    output = run("describe_column", {"column": "nope"}, ctx)
+
+    assert output.is_error
+    assert output.text.startswith("error: ")
+    assert len(output.text) <= 500
+    assert output.text.endswith("[truncated]")
 
 
 def test_a_long_validation_message_is_cut() -> None:

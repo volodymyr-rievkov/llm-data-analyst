@@ -36,6 +36,21 @@ def test_every_aggregation_by_one_column(agg: str, metric: str, expected: dict[s
     assert table == {"region": ["E", "N", "S"], f"{agg}_{metric}": [expected[r] for r in ("E", "N", "S")]}
 
 
+def test_the_sum_of_a_group_with_only_empty_values_is_empty_not_zero() -> None:
+    df = DataFrameFactory.build({"g": ["a", "a", "b"], "v": [None, None, 5]}).astype({"v": "Float64"})
+
+    table = run(df, group_by=("g",), metric="v", agg="sum", sort="group_asc")
+
+    assert pd.isna(table["sum_v"][0])
+    assert table["sum_v"][1] == 5
+
+
+def test_the_overall_sum_of_only_empty_values_is_empty_not_zero() -> None:
+    df = DataFrameFactory.build({"v": [None, None]}).astype({"v": "Float64"})
+
+    assert pd.isna(run(df, metric="v", agg="sum")["sum_v"][0])
+
+
 def test_min_and_max_work_on_dates() -> None:
     assert run(group_by=("region",), metric="day", agg="min", sort="group_asc")["min_day"] == [
         pd.Timestamp("2024-03-01"),
@@ -85,7 +100,7 @@ def test_column_names_are_found_case_insensitively_and_reported_as_real_names() 
 
 
 def test_a_value_column_never_overwrites_a_group_column() -> None:
-    df = pd.DataFrame({"count": pd.Series(["x", "x", "y"], dtype="str")})
+    df = DataFrameFactory.build({"count": pd.Series(["x", "x", "y"], dtype="str")})
 
     assert run(df, group_by=("count",), agg="count", sort="group_asc") == {"count": ["x", "y"], "count_": [2, 1]}
 
@@ -120,7 +135,7 @@ def test_a_date_column_without_a_bucket_is_used_as_is() -> None:
 
 
 def test_the_bucket_applies_to_every_date_column() -> None:
-    df = pd.DataFrame(
+    df = DataFrameFactory.build(
         {
             "a": pd.to_datetime(pd.Series(["2024-01-05", "2024-01-06"])),
             "b": pd.to_datetime(pd.Series(["2023-05-01"] * 2)),
@@ -163,7 +178,7 @@ def test_sorting(sort: str | None, regions: list[str]) -> None:
 
 @pytest.mark.parametrize("sort", ["value_asc", "value_desc"])
 def test_null_values_sort_last_both_ways(sort: str) -> None:
-    df = pd.DataFrame({"g": pd.Series(["a", "b", "c"], dtype="str"), "v": pd.Series([None, 1.0, 2.0])})
+    df = DataFrameFactory.build({"g": pd.Series(["a", "b", "c"], dtype="str"), "v": pd.Series([None, 1.0, 2.0])})
 
     assert run(df, group_by=("g",), metric="v", agg="mean", sort=sort)["g"][-1] == "a"
 
@@ -199,37 +214,46 @@ def test_share_is_only_for_sum_and_count(agg: str) -> None:
 
 
 def test_share_of_a_zero_total_is_an_error() -> None:
-    df = pd.DataFrame({"g": pd.Series(["a", "b"], dtype="str"), "v": pd.Series([0, 0], dtype="Int64")})
+    df = DataFrameFactory.build({"g": pd.Series(["a", "b"], dtype="str"), "v": pd.Series([0, 0], dtype="Int64")})
 
     with pytest.raises(ToolError, match="total"):
         run(df, group_by=("g",), metric="v", agg="sum", as_share=True)
 
 
 def test_share_of_a_negative_total_is_an_error() -> None:
-    df = pd.DataFrame({"g": pd.Series(["a", "b"], dtype="str"), "v": pd.Series([-5, 2], dtype="Int64")})
+    df = DataFrameFactory.build({"g": pd.Series(["a", "b"], dtype="str"), "v": pd.Series([-5, 2], dtype="Int64")})
 
     with pytest.raises(ToolError, match="total"):
         run(df, group_by=("g",), metric="v", agg="sum", as_share=True)
 
 
-def test_share_with_nothing_to_share_is_an_error() -> None:
-    df = pd.DataFrame({"g": pd.Series([None, None], dtype="str")})
+def test_share_with_no_groups_is_an_empty_table_not_an_error() -> None:
+    df = DataFrameFactory.build({"g": pd.Series([None, None], dtype="str")})
 
-    with pytest.raises(ToolError, match="total"):
-        run(df, group_by=("g",), agg="count", as_share=True)
+    table = run(df, group_by=("g",), agg="count", as_share=True)
+
+    assert table == {"g": [], "count": [], "share_pct": []}
+
+
+def test_share_when_the_filters_matched_no_rows_is_an_empty_table_not_an_error() -> None:
+    nothing = DataFrameFactory.sales().iloc[0:0]
+
+    table = run(nothing, group_by=("region",), metric="qty", agg="sum", as_share=True)
+
+    assert table == {"region": [], "sum_qty": [], "share_pct": []}
 
 
 # --- rounding, empty input ----------------------------------------------------------------------
 
 
 def test_floats_are_rounded_to_four_decimals() -> None:
-    df = pd.DataFrame({"v": [1.0, 2.0, 2.0]})
+    df = DataFrameFactory.build({"v": [1.0, 2.0, 2.0]})
 
     assert run(df, metric="v", agg="mean") == {"mean_v": [1.6667]}
 
 
 def test_no_rows_left_gives_an_empty_table_with_the_right_columns() -> None:
-    df = pd.DataFrame({"g": pd.Series([None, None], dtype="str")})
+    df = DataFrameFactory.build({"g": pd.Series([None, None], dtype="str")})
 
     table = aggregate_groups(df, GroupSpec(group_by=("g",), agg="count"))
 
@@ -303,7 +327,7 @@ def test_a_limit_equal_to_the_group_count_cuts_nothing() -> None:
 
 
 def test_the_default_limit_is_twenty() -> None:
-    df = pd.DataFrame({"g": range(30)})
+    df = DataFrameFactory.build({"g": range(30)})
 
     result = group_aggregate(df, GroupSpec(group_by=("g",), agg="count"), SettingsFactory.build(max_result_rows=50))
 
@@ -312,7 +336,7 @@ def test_the_default_limit_is_twenty() -> None:
 
 
 def test_the_default_limit_never_exceeds_the_row_cap() -> None:
-    df = pd.DataFrame({"g": range(30)})
+    df = DataFrameFactory.build({"g": range(30)})
 
     result = group_aggregate(df, GroupSpec(group_by=("g",), agg="count"), SettingsFactory.build(max_result_rows=5))
 

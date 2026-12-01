@@ -7,8 +7,9 @@ from pydantic_core import ErrorDetails
 
 from llm_data_analyst.backend.domain.errors import ToolError
 from llm_data_analyst.backend.domain.models import ToolContext, ToolOutput
-from llm_data_analyst.backend.tools.cells import format_cell
+from llm_data_analyst.backend.tools.cells import NAME_CHARS, format_cell
 from llm_data_analyst.backend.tools.chart_tool import CHART
+from llm_data_analyst.backend.tools.formatting import cap_text
 from llm_data_analyst.backend.tools.inspect_tools import DESCRIBE_COLUMN, GET_SCHEMA, PREVIEW_ROWS
 from llm_data_analyst.backend.tools.query_tools import AGGREGATE, FIND_ROWS
 from llm_data_analyst.backend.tools.stats_tools import CORRELATION, FIND_OUTLIERS
@@ -18,8 +19,6 @@ TOOLS: dict[str, Tool[Any]] = {
     tool.name: tool
     for tool in (GET_SCHEMA, PREVIEW_ROWS, DESCRIBE_COLUMN, AGGREGATE, FIND_ROWS, FIND_OUTLIERS, CORRELATION, CHART)
 }
-
-_NAME_CHARS = 60
 
 
 def tool_schemas() -> list[dict[str, Any]]:
@@ -41,23 +40,23 @@ def execute(name: str, raw_args: dict[str, Any], ctx: ToolContext) -> ToolOutput
     """Run a tool. Bad input from the model becomes an error output; a bug in a tool still raises."""
     tool = TOOLS.get(name)
     if tool is None:
-        return _error(_unknown_tool(name), "unknown tool")
+        return _error(_unknown_tool(name), "unknown tool", ctx)
     try:
         args = tool.args_model.model_validate(raw_args)
     except ValidationError as exc:
-        return _error(_invalid_arguments(tool, exc, ctx), f"{tool.name} failed")
+        return _error(_invalid_arguments(tool, exc, ctx), f"{tool.name} failed", ctx)
     try:
         return tool.run(ctx, args)
     except ToolError as exc:
-        return _error(str(exc), f"{tool.name} failed")
+        return _error(str(exc), f"{tool.name} failed", ctx)
 
 
-def _error(message: str, summary: str) -> ToolOutput:
-    return ToolOutput(text=f"error: {message}", summary=summary, is_error=True)
+def _error(message: str, summary: str, ctx: ToolContext) -> ToolOutput:
+    return ToolOutput(text=cap_text(f"error: {message}", ctx.settings), summary=summary, is_error=True)
 
 
 def _unknown_tool(name: str) -> str:
-    return f"Unknown tool '{format_cell(name, _NAME_CHARS)}'. Valid tools: {', '.join(TOOLS)}."
+    return f"Unknown tool '{format_cell(name, NAME_CHARS)}'. Valid tools: {', '.join(TOOLS)}."
 
 
 def _invalid_arguments(tool: Tool[Any], exc: ValidationError, ctx: ToolContext) -> str:

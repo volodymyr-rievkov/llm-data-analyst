@@ -38,12 +38,23 @@ def test_get_schema_lists_rows_and_every_column_with_kind_and_nulls() -> None:
     assert output.charts == []
 
 
-def test_get_schema_notes_when_there_are_more_columns_than_fit() -> None:
-    df = DataFrameFactory.build({f"c{i}": [1] for i in range(6)})
+def test_get_schema_lists_every_column_even_beyond_the_row_cap() -> None:
+    df = DataFrameFactory.build({f"c{i}": [1] for i in range(60)})
 
     output = get_schema(ToolContextFactory.build(df, max_result_rows=4), NoArgs())
 
-    assert output.text.endswith("[truncated: showing 4 of 6 rows]")
+    assert "c59,number,0" in output.text
+    assert "truncated" not in output.text
+
+
+def test_get_schema_notes_when_the_columns_do_not_fit_the_character_cap() -> None:
+    df = DataFrameFactory.build({f"c{i}": [1] for i in range(60)})
+
+    output = get_schema(ToolContextFactory.build(df, max_result_chars=200), NoArgs())
+
+    assert len(output.text) <= 200
+    assert "of 60 rows]" in output.text.splitlines()[-1]
+    assert output.text.splitlines()[-2] == "</data>"
 
 
 def test_get_schema_takes_no_arguments() -> None:
@@ -89,6 +100,16 @@ def test_preview_rows_clamps_to_the_preview_cap_and_says_so() -> None:
 
     assert output.text.startswith("n was limited to 3 (the most rows a preview shows).\n<data>")
     assert output.summary == "3 rows"
+
+
+def test_preview_rows_note_and_table_fit_the_character_cap() -> None:
+    df = DataFrameFactory.build({f"{'c' * 40}{i}": [1, 2] for i in range(10)})
+
+    output = preview_rows(ToolContextFactory.build(df, max_preview_rows=1, max_result_chars=200), PreviewRowsArgs(n=2))
+
+    assert output.text.startswith("n was limited to 1")
+    assert len(output.text) <= 200
+    assert "\n</data>" in output.text
 
 
 def test_preview_rows_at_exactly_the_cap_has_no_note() -> None:

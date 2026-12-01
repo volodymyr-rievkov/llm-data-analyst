@@ -3,9 +3,7 @@
 import pandas as pd
 
 from llm_data_analyst.backend.domain.errors import ToolError
-from llm_data_analyst.backend.tools.cells import format_cell
-
-_NAME_CHARS = 60
+from llm_data_analyst.backend.tools.cells import NAME_CHARS, format_cell
 
 
 def resolve_column(df: pd.DataFrame, name: str) -> str:
@@ -31,7 +29,7 @@ def _names(columns: list[str]) -> str:
 
 def _safe(name: str) -> str:
     """Column names come from the file, so they are cleaned like any other cell."""
-    return format_cell(name, _NAME_CHARS)
+    return format_cell(name, NAME_CHARS)
 
 
 def _ambiguous(name: str, matches: list[str]) -> ToolError:

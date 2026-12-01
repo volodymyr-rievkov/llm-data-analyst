@@ -106,7 +106,7 @@ def test_a_histogram_and_a_line_over_stored_dates_draw(mixed_context: ToolContex
 
 CHART_ERRORS = {
     "filters leave no rows": (
-        {"kind": "bar", "x": "grp", "filters": [{"column": "score", "op": ">", "value": 999}]},
+        {"kind": "bar", "x": "grp", "filters": [{"column": "score", "operator": ">", "value": 999}]},
         "no rows",
     ),
     "a histogram with y": ({"kind": "hist", "x": "score", "y": "other"}, "no y"),
@@ -115,7 +115,7 @@ CHART_ERRORS = {
     "a scatter of text": ({"kind": "scatter", "x": "name", "y": "score"}, "number"),
     "a pie over numbers": ({"kind": "pie", "x": "score"}, "text, boolean or date"),
     "a pie of zeros": (
-        {"kind": "pie", "x": "grp", "y": "const", "filters": [{"column": "const", "op": "<", "value": 0}]},
+        {"kind": "pie", "x": "grp", "y": "const", "filters": [{"column": "const", "operator": "<", "value": 0}]},
         "no rows",
     ),
     "a text y": ({"kind": "bar", "x": "grp", "y": "name"}, "number"),

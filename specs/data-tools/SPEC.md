@@ -15,7 +15,7 @@ It is step 1 of 4 (`data-tools` → `agent-api` → `frontend` → `deploy`).
 - CSV only (no XLSX). Everything is in memory: no database, no disk writes.
 
 ## Domain model (framework-free)
-- `Dataset`: id + `pandas.DataFrame`.
+- A dataset is a `pandas.DataFrame` kept in the store under its id (there is no separate `Dataset` class).
 - `ColumnKind` = `"number" | "date" | "boolean" | "text"`, detected per column (see Loader).
 - `DatasetInfo`: `rows: int`, `columns: list[{name, kind}]`, `preview: list[dict]` (first 5 rows, JSON-safe:
   NaN/NaT → `None`, dates → ISO strings, numpy scalars → Python scalars). Built by `describe_dataset(df)`.
@@ -31,14 +31,15 @@ It is step 1 of 4 (`data-tools` → `agent-api` → `frontend` → `deploy`).
 3. Delimiter: choose from `,` `;` tab by counting each in the header line; the most frequent wins; a tie or none → `,`.
    (Quoted delimiters in the header are rare; `csv.Sniffer` is NOT used because it guesses wrongly on small files.)
 4. Parse with pandas (all columns read first as text, then typed, see 5–6). Values are whitespace-trimmed. **Only empty
-   cells are null**: strings like `NA`, `null`, `NaN` stay text (pandas' default null list is turned off). Malformed
-   rows, empty content, header-only file, or zero columns → `InvalidCsvError` with a readable `detail`.
+   cells are null**: strings like `NA`, `null`, `NaN` stay text (pandas' default null list is turned off). A row with
+   fewer fields than the header is padded with nulls; a row with more fields, empty content, header-only file, or zero columns → `InvalidCsvError` with a readable `detail`.
 5. Column names: stripped; empty names become `column_<n>` (1-based position); duplicates get `_2`, `_3` suffixes.
 6. Type detection per column, in this order (empty cells are nulls and never block a type):
    - **boolean**: every non-null value in {`true`,`false`} (case-insensitive).
    - **number**: every non-null value parses as a number. Accept `1234.5`, `-3`, and a decimal comma (`12,5`) **only when**
      the CSV delimiter is not `,`. Thousands separators are not handled (stay text). Columns whose values have leading
-     zeros (e.g. `00123`, phone/zip-like) stay **text**.
+     zeros (e.g. `00123`, phone/zip-like) stay **text**. So do values with more than 15 integer digits (they would lose
+     precision as floats). Scientific notation with an exponent of one or two digits (`1e5`, `2.5E-3`) is a float number.
    - **date**: flexible, but guarded. Two conditions, both must hold for **every** non-null value:
      (a) a *gate*: the value starts with three digit groups joined by `-`, `.`, `/` or a space (e.g. `2024-03-05`,
      `5.3.24`, `05/03/2024 14:30`, `2024-03-05T10:00:00`), so words like `March` or `May` and bare numbers never become
@@ -46,7 +47,7 @@ It is step 1 of 4 (`data-tools` → `agent-api` → `frontend` → `deploy`).
      **Day vs month:** try month-first and day-first over the whole column; if exactly one order parses every value
      (e.g. a `25/03/2024` exists), use it; if both do (every day ≤ 12), use **day-first** (Ukrainian convention).
      Month-name dates (`5 March 2024`) are out of scope and stay text. A value that fails either condition makes the
-     whole column text. Two-digit years follow pandas' rule.
+     whole column text. Two-digit years follow pandas' rule. A value with a UTC offset is converted to UTC and the zone is dropped.
    - otherwise **text**.
 7. At least 1 data row is required. There is no row-count limit: the byte limit already guards memory.
 8. Result is a fresh DataFrame with a default RangeIndex.
@@ -93,7 +94,7 @@ All `gt=0`. Later steps add more fields to the same class.
   all column names. Columns are always passed back to the model by their real names.
 
 ## Shared building blocks
-### Filters (`Filter{column, op, value}`; a list means AND)
+### Filters (`Filter{column, operator, value}`; a list means AND)
 Ops: `==`, `!=`, `>`, `>=`, `<`, `<=`, `in`, `contains`.
 - number column: value must be a number (a numeric string like `"100"` is coerced); ops `==,!=,>,>=,<,<=,in`.
 - date column: value is a date string that passes the same date gate and parses (ambiguous → day-first); the model is told in the
@@ -110,7 +111,7 @@ Ops: `==`, `!=`, `>`, `>=`, `<`, `<=`, `in`, `contains`.
 ### Group-and-aggregate core (used by `aggregate` and `make_chart`)
 `group_aggregate(df, spec, settings) -> GroupResult(table, total_groups)`, where `spec` is a frozen `GroupSpec(group_by, metric, agg, date_bucket, sort, limit, as_share)`. `aggregate_groups(df, spec) -> DataFrame` returns every group with no limit (charts need the rest for "Other").
 - `agg` ∈ `sum, mean, median, min, max, count`. `sum/mean/median` need a number metric; `min/max` need number or date;
-  `count` takes any metric (counts non-null) or no metric (counts rows).
+  `count` takes any metric (counts non-null) or no metric (counts rows). A `sum` of only empty values is empty, not 0.
 - `group_by`: 0–2 columns. Empty means one overall value. Rows with a null in a group column are dropped.
 - `date_bucket` ∈ `day, month, year`: applied to every date column in `group_by`, labels `2024-03-05`, `2024-03`, `2024`.
   Given without a date column in `group_by` → `ToolError`. A date column in `group_by` without a bucket is used as-is
@@ -118,7 +119,7 @@ Ops: `==`, `!=`, `>`, `>=`, `<`, `<=`, `in`, `contains`.
 - `sort` ∈ `value_desc, value_asc, group_asc, group_desc`. Default: `group_asc` if a date column is grouped, else
   `value_desc`.
 - `as_share`: adds `share_pct` (value / total of all groups × 100, 2 decimals), computed **before** `limit`. Only for
-  `sum` and `count`, otherwise `ToolError`. Negative totals or zero total → `ToolError`.
+  `sum` and `count`, otherwise `ToolError`. Negative totals or zero total → `ToolError`, but no groups (the filters matched no rows) give an empty table with a `share_pct` column, not an error.
 - Result columns: the group columns, then the value column named `<agg>_<metric>` (`count` when there is no metric), then
   `share_pct` if requested. Floats are rounded to 4 decimals.
 - `limit` default 20 (or `MAX_RESULT_ROWS` if that is lower), outside 1..`MAX_RESULT_ROWS` → `ToolError`; applied last.
@@ -192,7 +193,8 @@ Cyrillic correctly (DejaVu Sans). Title is the model's `title` trimmed to 100 ch
 | `DatasetNotFoundError` | `dataset_not_found` | 404 |
 | `ToolError` (internal, becomes an error `ToolOutput`) | n/a | n/a |
 
-All derive from a common `AnalystError` with `code` and `detail`.
+The three HTTP errors derive from a common `AnalystError` with `code` and `detail`. `ToolError` is separate: it never
+leaves the tools layer as an exception.
 
 ## Test cases (write each test first, see it fail)
 Layout follows `CLAUDE.md`: unit tests mirror `src/`; data comes from factories (`DataFrameFactory.build(...)`,
@@ -208,7 +210,7 @@ Layout follows `CLAUDE.md`: unit tests mirror `src/`; data comes from factories 
   the idle time; LRU eviction at `max_datasets` (the least recently *used*, not created); ids are unique and unguessable
   length; thread-safety smoke test with several threads.
 - **Dataset info**: JSON-safe preview (NaN, NaT, numpy ints, dates); fewer than 5 rows.
-- **Filters**: every op × every column kind, allowed and disallowed; numeric string coercion; null cells; `in` with empty
+- **Filters**: every operator × every column kind, allowed and disallowed; numeric string coercion; null cells; `in` with empty
   and oversized list; `contains` is literal (a `.*` in the value matches only the literal text) and case-insensitive;
   date compare ignoring time; unknown column and case-insensitive column lookup.
 - **group_aggregate**: every agg, with/without metric, 0/1/2 group columns, date buckets (day/month/year), bucket

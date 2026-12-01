@@ -7,7 +7,7 @@ from functools import reduce
 from typing import Any, Literal
 
 import pandas as pd
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from llm_data_analyst.backend.data.dates import parse_dates
 from llm_data_analyst.backend.data.kinds import column_kind
@@ -17,7 +17,7 @@ from llm_data_analyst.backend.tools.cells import format_number
 from llm_data_analyst.backend.tools.columns import resolve_column
 
 Scalar = str | int | float | bool
-Operator = Literal["==", "!=", ">", ">=", "<", "<=", "in", "contains"]
+Operator = Literal["==", "=", "!=", ">", ">=", "<", "<=", "in", "contains"]
 
 _MAX_IN_ITEMS = 100
 _NUMBER = "a number"
@@ -47,12 +47,18 @@ class Filter(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     column: str = Field(description="Column name.")
-    op: Operator = Field(
+    operator: Operator = Field(
         description="==, !=, >, >=, <, <=, in (value is a list) or contains (text only, case-insensitive substring)."
     )
     value: Scalar | list[Scalar] = Field(
         description="What to compare with. Write dates as YYYY-MM-DD. A date without a time covers the whole day."
     )
+
+    @model_validator(mode="after")
+    def _single_equals_means_equals(self) -> "Filter":
+        if self.operator == "=":
+            self.operator = "=="
+        return self
 
 
 def apply_filters(df: pd.DataFrame, filters: list[Filter]) -> pd.DataFrame:
@@ -66,9 +72,9 @@ def apply_filters(df: pd.DataFrame, filters: list[Filter]) -> pd.DataFrame:
 def _filter_mask(df: pd.DataFrame, condition: Filter) -> pd.Series:
     series = df[resolve_column(df, condition.column)]
     kind = column_kind(series)
-    _check_operator(kind, condition.op)
-    operands = _operands(kind, condition.op, condition.value)
-    matched = _MASKS[kind](series, condition.op, operands)
+    _check_operator(kind, condition.operator)
+    operands = _operands(kind, condition.operator, condition.value)
+    matched = _MASKS[kind](series, condition.operator, operands)
     return (series.notna() & matched).fillna(value=False).astype(bool)
 
 

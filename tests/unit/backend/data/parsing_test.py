@@ -47,7 +47,24 @@ def test_decimal_comma_stays_text_when_not_allowed() -> None:
 
 @pytest.mark.parametrize(
     "value",
-    ["00123", "-007", "1,234", "1 234", "1e5", "NaN", "inf", "12abc", "1.2.3", "+", "-", ".", "12345678901234567890"],
+    [
+        "00123",
+        "-007",
+        "1,234",
+        "1 234",
+        "1e",
+        "e5",
+        "1e5.5",
+        "1e123",
+        "NaN",
+        "inf",
+        "12abc",
+        "1.2.3",
+        "+",
+        "-",
+        ".",
+        "12345678901234567890",
+    ],
 )
 def test_values_that_only_look_like_numbers_stay_text(value: str) -> None:
     assert column_kind(parse_column(text(value, "1"), decimal_comma=False)) == "text"
@@ -56,6 +73,15 @@ def test_values_that_only_look_like_numbers_stay_text(value: str) -> None:
 @pytest.mark.parametrize("value", ["0", "0.5", "+7", "100"])
 def test_plain_numbers_are_accepted(value: str) -> None:
     assert column_kind(parse_column(text(value), decimal_comma=False)) == "number"
+
+
+@pytest.mark.parametrize(("value", "expected"), [("1e5", 100000.0), ("2.5E-3", 0.0025), ("-1.5e+2", -150.0)])
+def test_scientific_notation_is_a_float_number(value: str, expected: float) -> None:
+    result = parse_column(text(value, "1"), decimal_comma=False)
+
+    assert column_kind(result) == "number"
+    assert str(result.dtype) == "float64"
+    assert result.iloc[0] == expected
 
 
 def test_zero_one_columns_are_numbers_not_booleans() -> None:

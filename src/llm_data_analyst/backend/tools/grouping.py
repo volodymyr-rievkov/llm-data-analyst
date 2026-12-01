@@ -1,7 +1,7 @@
 """Group-and-aggregate core shared by the aggregate tool and the charts. See specs/data-tools/SPEC.md."""
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 import pandas as pd
 
@@ -9,6 +9,7 @@ from llm_data_analyst.backend.config import Settings
 from llm_data_analyst.backend.data.kinds import column_kind
 from llm_data_analyst.backend.domain.errors import ToolError
 from llm_data_analyst.backend.domain.models import ColumnKind
+from llm_data_analyst.backend.tools.cells import DECIMALS
 from llm_data_analyst.backend.tools.columns import resolve_column, resolve_columns
 from llm_data_analyst.backend.tools.limits import resolve_limit
 
@@ -27,7 +28,6 @@ _METRIC_KINDS: dict[str, tuple[ColumnKind, ...]] = {
     "max": ("number", "date"),
 }
 _SHARE_AGGS = ("sum", "count")
-_FLOAT_DECIMALS = 4
 _SHARE_DECIMALS = 2
 
 
@@ -167,19 +167,26 @@ def _aggregate(keys: pd.DataFrame, values: pd.Series, plan: _Plan) -> pd.DataFra
     """One row per group (null keys are dropped by groupby); one row in total with no group columns."""
     if plan.groups:
         grouped = values.groupby([keys[name] for name in plan.groups], sort=False, dropna=True)
-        table = grouped.agg(plan.agg).rename(plan.value_name).reset_index()
+        table = _reduce(grouped, plan.agg).rename(plan.value_name).reset_index()
     else:
-        table = pd.DataFrame({plan.value_name: [values.agg(plan.agg)]})
+        table = pd.DataFrame({plan.value_name: [_reduce(values, plan.agg)]})
     return _round(table, plan.value_name)
+
+
+def _reduce(values: Any, agg: str) -> Any:  # noqa: ANN401
+    """Apply `agg` to a series or its groups; a sum of only empty values stays empty, not 0."""
+    return values.sum(min_count=1) if agg == "sum" else values.agg(agg)
 
 
 def _round(table: pd.DataFrame, value_name: str) -> pd.DataFrame:
     if pd.api.types.is_float_dtype(table[value_name]):
-        table[value_name] = table[value_name].round(_FLOAT_DECIMALS)
+        table[value_name] = table[value_name].round(DECIMALS)
     return table
 
 
 def _add_share(table: pd.DataFrame, value_name: str) -> pd.DataFrame:
+    if table.empty:
+        return table.assign(share_pct=pd.Series(dtype="float64"))
     total = table[value_name].sum()
     if not total > 0:
         raise _bad_total()

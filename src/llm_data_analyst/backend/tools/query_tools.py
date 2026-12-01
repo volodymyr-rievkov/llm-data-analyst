@@ -27,7 +27,9 @@ class AggregateArgs(ToolArgs):
     sort: Sort | None = Field(
         default=None, description="Order of the groups. Default: by date for dates, else largest first."
     )
-    limit: int | None = Field(default=None, ge=1, description="Most groups to return (default 20).")
+    limit: int | None = Field(
+        default=None, ge=1, description="Most groups to return. Leave empty for the usual number."
+    )
     date_bucket: DateBucket | None = Field(default=None, description="Group a date column by day, month or year.")
     as_share: bool = Field(default=False, description="Add each group's percent of the total. Only for sum and count.")
 
@@ -37,7 +39,7 @@ class FindRowsArgs(ToolArgs):
     columns: list[str] | None = Field(default=None, description="Columns to show. Leave empty for all columns.")
     sort_by: str | None = Field(default=None, description="Column to sort by. Empty cells always come last.")
     descending: bool = Field(default=False, description="Sort largest first.")
-    limit: int | None = Field(default=None, ge=1, description="Most rows to return (default 10).")
+    limit: int | None = Field(default=None, ge=1, description="Most rows to return. Leave empty for the usual number.")
 
 
 def aggregate(ctx: ToolContext, args: AggregateArgs) -> ToolOutput:
@@ -52,19 +54,17 @@ def aggregate(ctx: ToolContext, args: AggregateArgs) -> ToolOutput:
         as_share=args.as_share,
     )
     result = group_aggregate(rows, spec, ctx.settings)
-    table = format_table(result.table, ctx.settings, total=result.total_groups)
-    return ToolOutput(
-        text=f"rows matched: {len(rows)}\ngroups: {result.total_groups}\n{table}",
-        summary=f"{result.total_groups} groups",
-    )
+    prefix = f"rows matched: {len(rows)}\ngroups: {result.total_groups}\n"
+    table = format_table(result.table, ctx.settings, total=result.total_groups, prefix=prefix)
+    return ToolOutput(text=table, summary=f"{result.total_groups} groups")
 
 
 def find_rows(ctx: ToolContext, args: FindRowsArgs) -> ToolOutput:
     limit = resolve_limit(args.limit, _FIND_ROWS_DEFAULT_LIMIT, ctx.settings)
     rows = _sorted(apply_filters(ctx.df, args.filters), args.sort_by, descending=args.descending)
     shown = rows[_chosen_columns(rows, args.columns)].head(limit)
-    table = format_table(shown, ctx.settings, total=len(rows))
-    return ToolOutput(text=f"rows matched: {len(rows)}\n{table}", summary=f"{len(rows)} rows matched")
+    table = format_table(shown, ctx.settings, total=len(rows), prefix=f"rows matched: {len(rows)}\n")
+    return ToolOutput(text=table, summary=f"{len(rows)} rows matched")
 
 
 def _sorted(rows: pd.DataFrame, sort_by: str | None, *, descending: bool) -> pd.DataFrame:

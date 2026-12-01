@@ -7,8 +7,8 @@ import pandas as pd
 
 from llm_data_analyst.backend.data.dates import parse_dates
 
-# Optional sign, no leading zeros (zip codes, phones stay text), at most 15 integer digits (ids stay text).
-_NUMBER = re.compile(r"[+-]?(?:(?:0|[1-9]\d{0,14})(?:\.\d+)?|\.\d+)")
+# Sign, integer digits, decimals and exponent as the spec describes; ids and zip-like values stay text.
+_NUMBER = re.compile(r"[+-]?(?:(?:0|[1-9]\d{0,14})(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d{1,2})?")
 _BOOLEANS = {"true": True, "false": False}
 
 Parser = Callable[[pd.Series], pd.Series | None]
@@ -39,6 +39,6 @@ def _as_number(values: pd.Series, *, decimal_comma: bool) -> pd.Series | None:
     if not present.map(lambda value: _NUMBER.fullmatch(value) is not None).all():
         return None
     numbers = pd.to_numeric(cleaned)
-    if present.str.contains(".", regex=False).any():
+    if present.str.contains(r"[.eE]", regex=True).any():
         return numbers.astype("float64")
     return numbers.astype("Int64")
