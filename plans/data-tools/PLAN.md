@@ -102,7 +102,7 @@ loader and the tools). `columns.py` = column lookup. `formatting.py` = table →
   "showing 20 of 134 groups".
 
 ## Step 7: the tools (one small module each group)
-Order: `inspect_tools` (get_schema, preview_rows, describe_column) → `query_tools` (aggregate, find_rows) → `stats_tools`
+Order: `inspect_tools` (preview_rows, describe_column) → `query_tools` (aggregate, find_rows) → `stats_tools`
 (find_outliers, correlation). For each tool: args pydantic model (field descriptions are shown to the LLM, so write them as
 instructions, e.g. "Column to sum. Must be a number column"), a `run(ctx, args) -> ToolOutput`, tests for the SPEC cases.
 Tool `description` strings tell the model *when* to use the tool in one or two sentences.
@@ -139,7 +139,7 @@ uv run pytest -m unit --cov --cov-report=term-missing
 uv run pytest -m integration --cov --cov-report=term-missing
 ```
 Then a manual smoke script run through `uv run` (in the scratchpad, not committed): load a small CSV with `;` and
-Ukrainian text, store it, call each of the 8 tools via `execute`, save one chart PNG, open it and look at it.
+Ukrainian text, store it, call each of the 7 tools via `execute`, save one chart PNG, open it and look at it.
 After the PR is opened by the student: `gh pr checks <number> --watch` until green. The **student merges**.
 
 ## Final report must state
