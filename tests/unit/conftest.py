@@ -3,6 +3,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.unit.mocks import FakeClock
+
 
 @pytest.fixture
 def clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> pytest.MonkeyPatch:
@@ -11,3 +13,8 @@ def clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> pytest.MonkeyP
         monkeypatch.delenv(name)
     monkeypatch.chdir(tmp_path)
     return monkeypatch
+
+
+@pytest.fixture
+def clock() -> FakeClock:
+    return FakeClock()
