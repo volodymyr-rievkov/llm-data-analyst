@@ -16,12 +16,12 @@ uv run pre-commit install -c .tokensave-hooks.yaml --hook-type post-commit --hoo
 ```
 
 ## Backend data tools
-The agent never runs code the model writes. It can only call eight fixed tools on the uploaded table
+The agent never runs code the model writes. It can only call seven fixed tools on the uploaded table
 (`src/llm_data_analyst/backend/`):
 
 | Tool | What it answers |
 |---|---|
-| `get_schema`, `preview_rows`, `describe_column` | What is in the file |
+| `preview_rows`, `describe_column` | What is in the file |
 | `aggregate`, `find_rows` | Grouped numbers; the rows that match some filters |
 | `find_outliers`, `correlation` | Unusual values; which number columns move together |
 | `make_chart` | A bar, line, pie, histogram or scatter chart (PNG) |
@@ -31,6 +31,32 @@ The agent never runs code the model writes. It can only call eight fixed tools o
   `execute()` (bad arguments come back as an `error:` text the model can fix; real bugs still raise).
 - Cell values are untrusted: tool output wraps them in `<data>` tags and strips any tags found inside.
 - Limits (`ANALYST_*`) are listed in `.env.example`. The design is in `specs/data-tools/SPEC.md`.
+
+## Agent and HTTP API
+A hand-written agent loop asks Groq (`openai/gpt-oss-120b`) which of the seven tools to call, runs them, and sends the
+results back until the model answers. The user's Groq key comes with each request in the `X-Groq-Api-Key` header; the
+server never stores or logs it. Settings (model, timeouts, step and history limits) are the `ANALYST_*` variables in
+`.env.example`. The design is in `specs/agent-api/SPEC.md`.
+
+Run the API locally:
+```
+uv run uvicorn llm_data_analyst.backend.api.app:create_api --factory
+```
+
+Endpoints (replace `<your-groq-key>` with your own key; errors are always `{"code": "...", "detail": "..."}`):
+```
+# health
+curl http://127.0.0.1:8000/api/health
+
+# upload a CSV; the reply holds the dataset_id, the columns with their kinds and a preview
+curl -F "file=@data.csv" http://127.0.0.1:8000/api/v1/datasets
+
+# ask a question about the dataset; the reply holds the answer, the tool steps and the charts (base64 PNG)
+curl -X POST http://127.0.0.1:8000/api/v1/datasets/<dataset_id>/messages   -H "X-Groq-Api-Key: <your-groq-key>" -H "Content-Type: application/json"   -d '{"messages": [{"role": "user", "content": "Total quantity per region?"}]}'
+```
+
+When Groq's rate limit is hit and the wait is too long to retry, the API answers `429 rate_limited` with a `Retry-After`
+header (whole seconds) when Groq told us the wait. A short wait is retried once inside the request.
 
 ## Tests
 ```
