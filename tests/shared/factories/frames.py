@@ -30,6 +30,32 @@ class CsvFactory:
         raw = buffer.getvalue().encode(encoding)
         return b"\xef\xbb\xbf" + raw if bom else raw
 
+    @classmethod
+    def ukrainian_sales(cls) -> bytes:
+        """Twelve monthly rows as an old Excel export: cp1251, `;` separated, decimal commas."""
+        cities = [
+            "Львів",
+            "Львів",
+            "Київ",
+            "Київ",
+            "Одеса",
+            "Львів",
+            "Київ",
+            "Одеса",
+            "Львів",
+            "Київ",
+            "Одеса",
+            "Львів",
+        ]
+        columns: dict[str, list[Any]] = {
+            "Регіон": cities,
+            "Товар": ["Кава", "Чай"] * 6,
+            "Кількість": list(range(1, 13)),
+            "Ціна": [f"{10 * i},5" if i % 2 else f"{10 * i},0" for i in range(1, 13)],
+            "Дата": [f"2024-{month:02d}-10" for month in range(1, 13)],
+        }
+        return cls.build(columns, delimiter=";", encoding="cp1251")
+
 
 class DataFrameFactory:
     """Builds a small typed DataFrame, like the loader would return."""

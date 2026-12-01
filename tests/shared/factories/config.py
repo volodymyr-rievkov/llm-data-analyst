@@ -8,6 +8,9 @@ class SettingsFactory(ModelFactory[Settings]):
 
     __model__ = Settings
 
+    max_upload_bytes = 5_000_000
+    dataset_ttl_s = 1800
+    max_datasets = 10
     max_preview_rows = 20
     max_result_rows = 50
     max_result_chars = 4000
