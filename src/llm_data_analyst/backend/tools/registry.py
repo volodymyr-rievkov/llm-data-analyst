@@ -1,4 +1,4 @@
-"""The eight tools by name: their schemas for the model, and one safe entry point to run them."""
+"""The seven tools by name: their schemas for the model, and one safe entry point to run them."""
 
 from typing import Any
 
@@ -10,14 +10,13 @@ from llm_data_analyst.backend.domain.models import ToolContext, ToolOutput
 from llm_data_analyst.backend.tools.cells import NAME_CHARS, format_cell
 from llm_data_analyst.backend.tools.chart_tool import CHART
 from llm_data_analyst.backend.tools.formatting import cap_text
-from llm_data_analyst.backend.tools.inspect_tools import DESCRIBE_COLUMN, GET_SCHEMA, PREVIEW_ROWS
+from llm_data_analyst.backend.tools.inspect_tools import DESCRIBE_COLUMN, PREVIEW_ROWS
 from llm_data_analyst.backend.tools.query_tools import AGGREGATE, FIND_ROWS
 from llm_data_analyst.backend.tools.stats_tools import CORRELATION, FIND_OUTLIERS
 from llm_data_analyst.backend.tools.tool import Tool
 
 TOOLS: dict[str, Tool[Any]] = {
-    tool.name: tool
-    for tool in (GET_SCHEMA, PREVIEW_ROWS, DESCRIBE_COLUMN, AGGREGATE, FIND_ROWS, FIND_OUTLIERS, CORRELATION, CHART)
+    tool.name: tool for tool in (PREVIEW_ROWS, DESCRIBE_COLUMN, AGGREGATE, FIND_ROWS, FIND_OUTLIERS, CORRELATION, CHART)
 }
 
 
@@ -29,11 +28,31 @@ def tool_schemas() -> list[dict[str, Any]]:
             "function": {
                 "name": tool.name,
                 "description": tool.description,
-                "parameters": tool.args_model.model_json_schema(),
+                "parameters": _strip_titles(tool.args_model.model_json_schema()),
             },
         }
         for tool in TOOLS.values()
     ]
+
+
+_SCHEMA_MAPS = ("properties", "$defs")
+_SCHEMA_LISTS = ("anyOf", "allOf", "oneOf")
+
+
+def _strip_titles(node: dict[str, Any]) -> dict[str, Any]:
+    """Drop the `title` annotation from a schema node and its children; a property named `title` stays."""
+    kept = {key: value for key, value in node.items() if not (key == "title" and isinstance(value, str))}
+    return {key: _strip_child(key, value) for key, value in kept.items()}
+
+
+def _strip_child(key: str, value: Any) -> Any:  # noqa: ANN401  # any JSON value
+    if key in _SCHEMA_MAPS:
+        return {name: _strip_titles(child) for name, child in value.items()}
+    if key == "items":
+        return _strip_titles(value)
+    if key in _SCHEMA_LISTS:
+        return [_strip_titles(child) for child in value]
+    return value
 
 
 def execute(name: str, raw_args: dict[str, Any], ctx: ToolContext) -> ToolOutput:
@@ -72,7 +91,4 @@ def _describe_problem(problem: ErrorDetails) -> str:
 
 
 def _valid_arguments(tool: Tool[Any]) -> str:
-    fields = list(tool.args_model.model_fields)
-    if not fields:
-        return f"{tool.name} takes no arguments."
-    return f"Valid arguments for {tool.name}: {', '.join(fields)}."
+    return f"Valid arguments for {tool.name}: {', '.join(tool.args_model.model_fields)}."

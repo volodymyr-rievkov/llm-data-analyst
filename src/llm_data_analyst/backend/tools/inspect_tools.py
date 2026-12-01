@@ -1,15 +1,13 @@
-"""Tools that look at the dataset without changing the question: schema, first rows, one column."""
+"""Tools that look at the dataset without changing the question: first rows, one column."""
 
-import pandas as pd
 from pydantic import Field
 
-from llm_data_analyst.backend.data.kinds import column_kind
 from llm_data_analyst.backend.data.summary import PREVIEW_ROWS as DEFAULT_PREVIEW_ROWS
 from llm_data_analyst.backend.domain.models import ToolContext, ToolOutput
 from llm_data_analyst.backend.tools.column_stats import describe_series
 from llm_data_analyst.backend.tools.columns import resolve_column
 from llm_data_analyst.backend.tools.formatting import format_table
-from llm_data_analyst.backend.tools.tool import NoArgs, Tool, ToolArgs
+from llm_data_analyst.backend.tools.tool import Tool, ToolArgs
 
 
 class PreviewRowsArgs(ToolArgs):
@@ -17,16 +15,7 @@ class PreviewRowsArgs(ToolArgs):
 
 
 class DescribeColumnArgs(ToolArgs):
-    column: str = Field(description="Name of the column to describe, as listed by get_schema.")
-
-
-def get_schema(ctx: ToolContext, args: NoArgs) -> ToolOutput:  # noqa: ARG001
-    columns = [(str(name), column_kind(ctx.df[name]), int(ctx.df[name].isna().sum())) for name in ctx.df.columns]
-    table = pd.DataFrame(columns, columns=pd.Index(["name", "kind", "nulls"]))
-    return ToolOutput(
-        text=format_table(table, ctx.settings, prefix=f"rows: {len(ctx.df)}\n", max_rows=len(table)),
-        summary=f"{len(ctx.df)} rows, {len(ctx.df.columns)} columns",
-    )
+    column: str = Field(description="Name of the column to describe, as listed in the dataset description.")
 
 
 def preview_rows(ctx: ToolContext, args: PreviewRowsArgs) -> ToolOutput:
@@ -41,15 +30,6 @@ def describe_column(ctx: ToolContext, args: DescribeColumnArgs) -> ToolOutput:
     return ToolOutput(text=describe_series(name, ctx.df[name], ctx.settings), summary=f"described {name}")
 
 
-GET_SCHEMA = Tool(
-    name="get_schema",
-    description=(
-        "List the number of rows and every column with its kind (number, date, boolean or text) and null count. "
-        "Call this first when you do not know the column names."
-    ),
-    args_model=NoArgs,
-    run=get_schema,
-)
 PREVIEW_ROWS = Tool(
     name="preview_rows",
     description="Show the first rows of the table, to see what real values look like.",

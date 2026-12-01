@@ -14,10 +14,6 @@ class ToolArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class NoArgs(ToolArgs):
-    """For tools that take nothing."""
-
-
 @dataclass(frozen=True)
 class Tool[A: ToolArgs]:
     """The JSON schema the model sees comes from `args_model`, so schema and validation cannot drift apart."""

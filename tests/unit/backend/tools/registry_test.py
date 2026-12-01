@@ -1,5 +1,6 @@
 import json
 import re
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -8,14 +9,14 @@ from pytest_mock import MockerFixture
 from llm_data_analyst.backend.domain.errors import ToolError
 from llm_data_analyst.backend.domain.models import ToolContext, ToolOutput
 from llm_data_analyst.backend.tools import registry
+from llm_data_analyst.backend.tools.inspect_tools import PreviewRowsArgs
 from llm_data_analyst.backend.tools.registry import TOOLS, execute, tool_schemas
-from llm_data_analyst.backend.tools.tool import NoArgs, Tool
+from llm_data_analyst.backend.tools.tool import Tool
 from tests.shared.factories.context import ToolContextFactory
 from tests.shared.factories.frames import DataFrameFactory
 
 REFUSAL = "not today"
 TOOL_NAMES = [
-    "get_schema",
     "preview_rows",
     "describe_column",
     "aggregate",
@@ -33,7 +34,7 @@ def run(name: str, args: dict[str, Any], ctx: ToolContext | None = None) -> Tool
 # --- schemas ------------------------------------------------------------------------------------
 
 
-def test_the_registry_holds_the_eight_tools_in_order() -> None:
+def test_the_registry_holds_the_seven_tools_in_order() -> None:
     assert list(TOOLS) == TOOL_NAMES
     assert all(name == tool.name for name, tool in TOOLS.items())
 
@@ -69,6 +70,57 @@ def test_the_schema_comes_from_the_arguments_model() -> None:
     assert "Filter" in by_name["aggregate"]["$defs"]
 
 
+def _children(node: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    for key in ("properties", "$defs"):
+        yield from node.get(key, {}).values()
+    for key in ("anyOf", "allOf", "oneOf"):
+        yield from node.get(key, [])
+    if "items" in node:
+        yield node["items"]
+
+
+def _schema_nodes(node: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """Every schema node: the node itself and, recursively, its property, `$defs`, `items` and `anyOf` children."""
+    yield node
+    for child in _children(node):
+        yield from _schema_nodes(child)
+
+
+def test_no_schema_node_carries_a_title_annotation() -> None:
+    for schema in tool_schemas():
+        nodes = list(_schema_nodes(schema["function"]["parameters"]))
+        assert [n for n in nodes if isinstance(n.get("title"), str)] == []
+
+
+def test_the_title_argument_of_make_chart_is_kept_with_its_type_and_description() -> None:
+    by_name = {s["function"]["name"]: s["function"]["parameters"] for s in tool_schemas()}
+
+    title = by_name["make_chart"]["properties"]["title"]
+
+    assert "title" not in title
+    assert title["description"]
+    assert "anyOf" in title or "type" in title
+
+
+def test_stripping_titles_changes_nothing_else() -> None:
+    for schema in tool_schemas():
+        expected = _without_titles(TOOLS[schema["function"]["name"]].args_model.model_json_schema())
+        assert schema["function"]["parameters"] == expected
+
+
+def _without_titles(node: Any, *, is_properties: bool = False) -> Any:
+    """Test oracle: drop every string `title`, except a property that is *named* title."""
+    if isinstance(node, list):
+        return [_without_titles(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    return {
+        key: _without_titles(value, is_properties=key in ("properties", "$defs"))
+        for key, value in node.items()
+        if is_properties or not (key == "title" and isinstance(value, str))
+    }
+
+
 # --- running ------------------------------------------------------------------------------------
 
 
@@ -80,8 +132,8 @@ def test_a_tool_runs_with_valid_arguments() -> None:
     assert len(output.text.splitlines()) >= 3
 
 
-def test_a_tool_without_arguments_runs_with_an_empty_object() -> None:
-    assert not run("get_schema", {}).is_error
+def test_a_tool_whose_arguments_are_all_optional_runs_with_an_empty_object() -> None:
+    assert not run("preview_rows", {}).is_error
 
 
 # --- bad input from the model never raises ------------------------------------------------------
@@ -110,10 +162,6 @@ def test_an_extra_field_names_the_field_and_the_valid_arguments() -> None:
     assert output.text.startswith("error: ")
     assert "rows" in output.text
     assert "Valid arguments for preview_rows: n." in output.text
-
-
-def test_a_tool_with_no_arguments_says_so() -> None:
-    assert "takes no arguments" in run("get_schema", {"x": 1}).text
 
 
 def test_a_wrong_type_names_the_field() -> None:
@@ -191,19 +239,19 @@ def test_a_long_validation_message_is_cut() -> None:
 
 
 def test_an_unexpected_exception_is_not_swallowed(mocker: MockerFixture) -> None:
-    def broken(ctx: ToolContext, args: NoArgs) -> ToolOutput:
+    def broken(ctx: ToolContext, args: PreviewRowsArgs) -> ToolOutput:
         raise ZeroDivisionError
 
-    mocker.patch.dict(registry.TOOLS, {"boom": Tool("boom", "d", NoArgs, broken)})
+    mocker.patch.dict(registry.TOOLS, {"boom": Tool("boom", "d", PreviewRowsArgs, broken)})
 
     with pytest.raises(ZeroDivisionError):
         run("boom", {})
 
 
 def test_a_tool_error_from_any_registered_tool_is_caught(mocker: MockerFixture) -> None:
-    def refuses(ctx: ToolContext, args: NoArgs) -> ToolOutput:
+    def refuses(ctx: ToolContext, args: PreviewRowsArgs) -> ToolOutput:
         raise ToolError(REFUSAL)
 
-    mocker.patch.dict(registry.TOOLS, {"nope": Tool("nope", "d", NoArgs, refuses)})
+    mocker.patch.dict(registry.TOOLS, {"nope": Tool("nope", "d", PreviewRowsArgs, refuses)})
 
     assert run("nope", {}).text == f"error: {REFUSAL}"
