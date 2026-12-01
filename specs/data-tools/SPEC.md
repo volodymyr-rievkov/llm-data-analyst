@@ -108,7 +108,7 @@ Ops: `==`, `!=`, `>`, `>=`, `<`, `<=`, `in`, `contains`.
 - Op not allowed for the column kind, or a value that does not fit → `ToolError` naming the allowed ops/format.
 
 ### Group-and-aggregate core (used by `aggregate` and `make_chart`)
-`group_aggregate(df, group_by, metric, agg, date_bucket, sort, limit, as_share) -> DataFrame`
+`group_aggregate(df, spec, settings) -> GroupResult(table, total_groups)`, where `spec` is a frozen `GroupSpec(group_by, metric, agg, date_bucket, sort, limit, as_share)`. `aggregate_groups(df, spec) -> DataFrame` returns every group with no limit (charts need the rest for "Other").
 - `agg` ∈ `sum, mean, median, min, max, count`. `sum/mean/median` need a number metric; `min/max` need number or date;
   `count` takes any metric (counts non-null) or no metric (counts rows).
 - `group_by`: 0–2 columns. Empty means one overall value. Rows with a null in a group column are dropped.
@@ -121,7 +121,8 @@ Ops: `==`, `!=`, `>`, `>=`, `<`, `<=`, `in`, `contains`.
   `sum` and `count`, otherwise `ToolError`. Negative totals or zero total → `ToolError`.
 - Result columns: the group columns, then the value column named `<agg>_<metric>` (`count` when there is no metric), then
   `share_pct` if requested. Floats are rounded to 4 decimals.
-- `limit` default 20, max `MAX_RESULT_ROWS`; applied last. The text tells how many groups there were in total.
+- `limit` default 20 (or `MAX_RESULT_ROWS` if that is lower), outside 1..`MAX_RESULT_ROWS` → `ToolError`; applied last.
+- Ties in a value sort keep group order. A value column named like a group column gets a `_` suffix. The text tells how many groups there were in total.
 
 ## The 8 tools
 Every tool returns `ToolOutput`. Tables go to the model as CSV text (header + rows), fenced as data (see Output
