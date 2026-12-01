@@ -120,6 +120,9 @@ CHART_ERRORS = {
     ),
     "a text y": ({"kind": "bar", "x": "grp", "y": "name"}, "number"),
     "an unknown column": ({"kind": "bar", "x": "nope"}, "nope"),
+    "a series on a pie": ({"kind": "pie", "x": "grp", "series": "flag"}, "only with bar and line"),
+    "a series equal to x": ({"kind": "bar", "x": "grp", "series": "GRP"}, "different column"),
+    "a number series": ({"kind": "line", "x": "score", "series": "other"}, "text or boolean"),
 }
 
 
@@ -131,4 +134,46 @@ def test_a_chart_that_cannot_be_drawn_is_an_error_with_no_image(
 
     assert output.is_error
     assert fragment in output.text
+    assert output.charts == []
+
+
+SPLIT_CHARTS = [
+    {"kind": "bar", "x": "Регіон", "y": "Кількість", "series": "Товар"},
+    {"kind": "line", "x": "Дата", "y": "Кількість", "series": "Товар"},
+]
+
+
+@pytest.mark.parametrize("args", SPLIT_CHARTS, ids=lambda args: str(args["kind"]))
+def test_a_split_chart_gives_a_real_png_with_cyrillic_text_and_no_warnings(
+    sales_context: ToolContext, args: dict[str, object]
+) -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        output = execute("make_chart", args, sales_context)
+
+    assert not output.is_error
+    assert [png_size(chart.png) for chart in output.charts] == [(800, 500)]
+
+
+def test_a_split_bar_lists_the_plotted_numbers_per_series(sales_context: ToolContext) -> None:
+    output = execute("make_chart", SPLIT_CHARTS[0], sales_context)
+
+    assert output.text.splitlines()[:5] == [
+        "Chart #1 created: bar, sum of Кількість by Регіон and Товар",
+        "<data>",
+        "Регіон,Товар,sum_Кількість",
+        "Львів,Кава,10",
+        "Львів,Чай,20",
+    ]
+
+
+def test_a_series_with_too_many_values_is_an_error_the_model_can_read() -> None:
+    ctx = ToolContext(
+        df=pd.DataFrame({"g": range(9), "s": [f"v{i}" for i in range(9)]}), settings=SettingsFactory.build()
+    )
+
+    output = execute("make_chart", {"kind": "bar", "x": "g", "series": "s"}, ctx)
+
+    assert output.is_error
+    assert "has 9 values, but a chart shows at most 8" in output.text
     assert output.charts == []

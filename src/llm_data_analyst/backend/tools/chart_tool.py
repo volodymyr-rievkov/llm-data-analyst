@@ -10,7 +10,7 @@ from pydantic import Field
 from llm_data_analyst.backend.charts import render
 from llm_data_analyst.backend.charts.points import histogram_table, sample_pairs
 from llm_data_analyst.backend.charts.render import Labels
-from llm_data_analyst.backend.charts.series import ChartSeries, build_series
+from llm_data_analyst.backend.charts.series import ChartSeries, SplitSeries, build_series, build_split_series
 from llm_data_analyst.backend.config import Settings
 from llm_data_analyst.backend.data.kinds import column_kind
 from llm_data_analyst.backend.data.stats import pearson
@@ -22,6 +22,9 @@ from llm_data_analyst.backend.tools.filters import Filter, apply_filters
 from llm_data_analyst.backend.tools.formatting import format_table
 from llm_data_analyst.backend.tools.grouping import Agg, DateBucket, GroupSpec, aggregate_groups
 from llm_data_analyst.backend.tools.tool import Tool, ToolArgs
+
+MAX_SERIES = 8  # the number of colours in render._CATEGORICAL
+_SPLIT_KINDS = ("bar", "line")
 
 ChartKind = Literal["bar", "line", "pie", "hist", "scatter"]
 
@@ -48,6 +51,11 @@ class ChartArgs(ToolArgs):
     date_bucket: DateBucket | None = Field(
         default=None, description="Group a date x by day, month or year. A line over dates defaults to month."
     )
+    series: str | None = Field(
+        default=None,
+        description="Optional second column for bar and line charts: one bar per value side by side, or one line per "
+        "value (for example gender or product). Not for pie, hist or scatter.",
+    )
     bins: int = Field(default=10, ge=1, le=50, description="Number of bins for hist.")
     title: str | None = Field(default=None, description="Chart title. Leave empty for an automatic one.")
 
@@ -60,6 +68,7 @@ class _Request:
     args: ChartArgs
     x: str
     y: str | None
+    series: str | None
     labels: Labels
     settings: Settings
 
@@ -94,9 +103,10 @@ def make_chart(ctx: ToolContext, args: ChartArgs) -> ToolOutput:
 def _make_request(rows: pd.DataFrame, args: ChartArgs, settings: Settings) -> _Request:
     x = resolve_column(rows, args.x)
     y = None if args.y is None else resolve_column(rows, args.y)
-    request = _Request(rows, args, x, y, Labels(title=""), settings)  # names only; the labels are filled next
+    series = _resolve_series(rows, args, x)
+    request = _Request(rows, args, x, y, series, Labels(title=""), settings)  # names only; the labels are filled next
     title = (args.title or "").strip()[: render.MAX_TITLE_CHARS] or _describe(request)
-    labels = Labels(title=title, x=_clean(x), y=_value_label(request))
+    labels = Labels(title=title, x=_clean(x), y=_value_label(request), legend=_clean(series or ""))
     return replace(request, labels=labels)
 
 
@@ -104,12 +114,16 @@ def _make_request(rows: pd.DataFrame, args: ChartArgs, settings: Settings) -> _R
 
 
 def _plot_bar(request: _Request) -> _Plot:
+    if request.series is not None:
+        return _plot_split(request, chronological=False)
     series = _series(request, _group_table(request))
     return _grouped_plot(render.render_bar(series.categories, series.amounts, request.labels), series)
 
 
 def _plot_line(request: _Request) -> _Plot:
     _check_x_kind(request)
+    if request.series is not None:
+        return _plot_split(request, chronological=True)
     series = _series(request, _group_table(request), chronological=True)
     return _grouped_plot(render.render_line(series.categories, series.amounts, request.labels), series)
 
@@ -165,8 +179,29 @@ def _group_table(request: _Request) -> pd.DataFrame:
     bucket = request.args.date_bucket
     if bucket is None and request.args.kind == "line" and column_kind(request.rows[request.x]) == "date":
         bucket = "month"
-    spec = GroupSpec(group_by=(request.x,), metric=request.y, agg=_agg(request), date_bucket=bucket, sort="value_desc")
+    group_by = (request.x,) if request.series is None else (request.x, request.series)
+    spec = GroupSpec(group_by=group_by, metric=request.y, agg=_agg(request), date_bucket=bucket, sort="value_desc")
     return aggregate_groups(request.rows, spec)
+
+
+def _plot_split(request: _Request, *, chronological: bool) -> _Plot:
+    """One bar or line per value of the series column; the data shape is in specs/answer-quality/SPEC.md."""
+    split = build_split_series(
+        _group_table(request),
+        limit=None if chronological else request.settings.chart_top_n,
+        chronological=chronological,
+        settings=request.settings,
+    )
+    if not split.categories:
+        raise _nothing_to_plot()
+    draw = render.render_lines if chronological else render.render_grouped_bar
+    png = draw(split.categories, list(zip(split.names, split.values, strict=True)), request.labels)
+    return _split_plot(png, split)
+
+
+def _split_plot(png: bytes, split: SplitSeries) -> _Plot:
+    note = f"{split.hidden} more groups are not shown\n" if split.hidden else ""
+    return _Plot(png, note=note, table=split.table)
 
 
 def _series(request: _Request, table: pd.DataFrame, *, chronological: bool = False) -> ChartSeries:
@@ -227,7 +262,8 @@ def _describe(request: _Request) -> str:
         return f"distribution of {x}"
     if kind == "scatter":
         return f"{_clean(request.y or '')} vs {x}"
-    return f"{_value_label(request)} by {x}"
+    split = "" if request.series is None else f" and {_clean(request.series)}"
+    return f"{_value_label(request)} by {x}{split}"
 
 
 def _clean(name: str) -> str:
@@ -235,6 +271,28 @@ def _clean(name: str) -> str:
 
 
 # --- checks -------------------------------------------------------------------------------------
+
+
+def _resolve_series(rows: pd.DataFrame, args: ChartArgs, x: str) -> str | None:
+    """The real series column name after the series checks, or None when there is no series."""
+    if args.series is None:
+        return None
+    if args.kind not in _SPLIT_KINDS:
+        raise _series_kind()
+    series = resolve_column(rows, args.series)
+    if series == x:
+        raise _series_is_x()
+    _check_series_column(rows[series], series)
+    return series
+
+
+def _check_series_column(values: pd.Series, name: str) -> None:
+    kind = column_kind(values)
+    if kind not in ("text", "boolean"):
+        raise _series_wrong_kind(name, kind)
+    count = values.dropna().nunique()
+    if count > MAX_SERIES:
+        raise _too_many_series(name, count)
 
 
 def _check_x_kind(request: _Request) -> None:
@@ -250,6 +308,25 @@ def _check_kind(rows: pd.DataFrame, name: str, allowed: tuple[str, ...], chart: 
 def _wrong_kind(chart: str, name: str, kind: str, allowed: tuple[str, ...]) -> ToolError:
     options = f"{', '.join(allowed[:-1])} or {allowed[-1]}" if len(allowed) > 1 else allowed[0]
     return ToolError(f"A {chart} chart needs a {options} column, but '{_clean(name)}' is a {kind} column.")
+
+
+def _series_kind() -> ToolError:
+    return ToolError("series works only with bar and line charts.")
+
+
+def _series_is_x() -> ToolError:
+    return ToolError("series must be a different column from x.")
+
+
+def _series_wrong_kind(name: str, kind: str) -> ToolError:
+    return ToolError(f"series needs a text or boolean column, but '{_clean(name)}' is a {kind} column.")
+
+
+def _too_many_series(name: str, count: int) -> ToolError:
+    return ToolError(
+        f"series '{_clean(name)}' has {count} values, but a chart shows at most {MAX_SERIES}. "
+        "Filter it to fewer values first."
+    )
 
 
 def _chart_limit(limit: int) -> ToolError:
