@@ -12,6 +12,7 @@ from werkzeug import Request, Response
 
 from llm_data_analyst.backend.api.app import create_api
 from llm_data_analyst.backend.api.deps import get_settings
+from llm_data_analyst.backend.delimiters import ANSWER_CLOSE, ANSWER_OPEN, QUESTION_CLOSE, QUESTION_OPEN
 from tests.integration.conftest import FakeGroq
 from tests.shared.factories.config import SettingsFactory
 from tests.shared.factories.frames import CsvFactory
@@ -64,6 +65,34 @@ def test_upload_then_ask_runs_the_tools_and_returns_answer_steps_and_chart(
     assert [(s["tool"], s["is_error"]) for s in body["steps"]] == [("aggregate", False), ("make_chart", False)]
     assert [c["id"] for c in body["charts"]] == [1]
     assert base64.b64decode(body["charts"][0]["png_base64"]).startswith(PNG_SIGNATURE)
+
+
+def test_language_check_answer_is_returned_and_its_request_has_no_tools(
+    app: FastAPI, client: TestClient, fake_groq: FakeGroq
+) -> None:
+    app.dependency_overrides[get_settings] = lambda: SettingsFactory.build(
+        groq_base_url=fake_groq.base_url, llm_timeout_s=0.5, agent_timeout_s=10.0, answer_language_check=True
+    )
+    fake_groq.reply(
+        GroqReplyFactory.tool_calls([TOTALS, CHART]),
+        GroqReplyFactory.content("Lviv leads with 30 units."),
+        GroqReplyFactory.content("Lviv is first with 30 units."),
+    )
+    dataset_id = _upload(client)
+
+    response = _ask(client, dataset_id)
+
+    assert response.status_code == 200
+    assert response.json()["answer"] == "Lviv is first with 30 units."
+    *_, check = (r.body for r in fake_groq.requests)
+    assert len(fake_groq.requests) == 3
+    assert "tools" not in check
+    assert "tool_choice" not in check
+    user = check["messages"][-1]["content"]
+    asked = QUESTION["messages"][0]["content"]
+    assert (
+        user == f"{QUESTION_OPEN}\n{asked}\n{QUESTION_CLOSE}\n{ANSWER_OPEN}\nLviv leads with 30 units.\n{ANSWER_CLOSE}"
+    )
 
 
 def test_tool_results_go_back_to_groq_in_the_second_request(client: TestClient, fake_groq: FakeGroq) -> None:

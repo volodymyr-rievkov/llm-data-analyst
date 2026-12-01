@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     max_tool_calls_per_step: int = Field(default=4, gt=0)
     history_messages: int = Field(default=10, gt=0)
     max_message_chars: int = Field(default=2000, gt=0)
+    answer_language_check: bool = True
 
     @field_validator("groq_base_url")
     @classmethod
