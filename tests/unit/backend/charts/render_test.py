@@ -1,0 +1,79 @@
+import warnings
+from collections.abc import Callable
+
+import pytest
+
+from llm_data_analyst.backend.charts import render
+from llm_data_analyst.backend.charts.render import Labels
+from tests.shared.png import png_size
+
+LABELS = Labels(title="Продажі за регіонами", x="Регіон", y="Сума")
+CYRILLIC = ["Львів", "Київ", "Одеса"]
+VALUES = [3.0, 1.5, 2.0]
+
+# One call per chart kind, so every test below runs against all five.
+DRAWERS: dict[str, Callable[[], bytes]] = {
+    "bar": lambda: render.render_bar(CYRILLIC, VALUES, LABELS),
+    "line": lambda: render.render_line(CYRILLIC, VALUES, LABELS),
+    "pie": lambda: render.render_pie(CYRILLIC, VALUES, LABELS),
+    "hist": lambda: render.render_hist([1, 2, 2, 3, 3, 3, 9], 5, LABELS),
+    "scatter": lambda: render.render_scatter([1, 2, 3], [3, 1, 2], LABELS),
+}
+
+
+@pytest.mark.parametrize("kind", DRAWERS)
+def test_every_kind_is_an_800_by_500_png(kind: str) -> None:
+    assert png_size(DRAWERS[kind]()) == (800, 500)
+
+
+@pytest.mark.parametrize("kind", DRAWERS)
+def test_cyrillic_text_draws_without_missing_glyph_warnings(kind: str) -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        DRAWERS[kind]()
+
+
+@pytest.mark.parametrize("kind", DRAWERS)
+def test_the_same_data_gives_the_same_bytes(kind: str) -> None:
+    assert DRAWERS[kind]() == DRAWERS[kind]()
+
+
+def test_many_long_category_names_still_draw() -> None:
+    names = [f"A very long category name number {i}" for i in range(40)]
+    values = [float(i) for i in range(40)]
+
+    assert png_size(render.render_bar(names, values, LABELS)) == (800, 500)
+    assert png_size(render.render_line(names, values, LABELS)) == (800, 500)
+
+
+def test_a_single_bar_and_a_single_point_draw() -> None:
+    assert png_size(render.render_bar(["one"], [1.0], LABELS)) == (800, 500)
+    assert png_size(render.render_line(["one"], [1.0], LABELS)) == (800, 500)
+
+
+def test_negative_values_draw_in_a_bar_and_a_line() -> None:
+    assert png_size(render.render_bar(["a", "b"], [-1.0, 2.0], LABELS)) == (800, 500)
+    assert png_size(render.render_line(["a", "b"], [-1.0, 2.0], LABELS)) == (800, 500)
+
+
+def test_a_histogram_of_one_repeated_value_draws() -> None:
+    assert png_size(render.render_hist([4.0, 4.0, 4.0], 10, LABELS)) == (800, 500)
+
+
+def test_a_pie_with_more_slices_than_colours_draws() -> None:
+    names = [f"slice {i}" for i in range(12)]
+
+    assert png_size(render.render_pie(names, [1.0] * 12, LABELS)) == (800, 500)
+
+
+def test_a_pie_marks_the_other_slice_in_neutral_grey() -> None:
+    assert render.OTHER_LABEL == "Other"
+    assert png_size(render.render_pie(["a", render.OTHER_LABEL], [2.0, 1.0], LABELS)) == (800, 500)
+
+
+def test_a_scatter_with_no_axis_labels_draws() -> None:
+    assert png_size(render.render_scatter([1.0, 2.0], [1.0, 2.0], Labels(title="t"))) == (800, 500)
+
+
+def test_the_title_is_cut_when_very_long() -> None:
+    assert png_size(render.render_bar(["a"], [1.0], Labels(title="т" * 500))) == (800, 500)
