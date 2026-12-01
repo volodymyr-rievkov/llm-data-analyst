@@ -7,6 +7,7 @@ import pytest
 from pytest_mock import MockerFixture
 
 from llm_data_analyst.backend.agent import loop
+from llm_data_analyst.backend.agent.language import LANGUAGE_CHECK_PROMPT
 from llm_data_analyst.backend.agent.loop import run_agent
 from llm_data_analyst.backend.agent.prompts import (
     INVALID_ARGUMENTS_SUMMARY,
@@ -17,7 +18,7 @@ from llm_data_analyst.backend.agent.prompts import (
     build_system_prompt,
 )
 from llm_data_analyst.backend.data.summary import describe_dataset
-from llm_data_analyst.backend.delimiters import DATA_OPEN
+from llm_data_analyst.backend.delimiters import ANSWER_CLOSE, ANSWER_OPEN, DATA_OPEN, QUESTION_CLOSE, QUESTION_OPEN
 from llm_data_analyst.backend.domain.errors import (
     AgentTimeoutError,
     InvalidApiKeyError,
@@ -32,9 +33,15 @@ from tests.shared.factories.chat import AssistantTurnFactory, ChatMessageFactory
 from tests.shared.factories.config import SettingsFactory
 from tests.shared.factories.frames import DataFrameFactory
 from tests.shared.scripted_llm import ScriptedLLM
+from tests.unit.mocks import SlowCallLLM
 
 API_KEY = "test-key"
 TOOL_CALL = ToolCallFactory.build("preview_rows", {})
+
+
+def match_language_request(question: str, answer: str) -> list[dict[str, str]]:
+    user = f"{QUESTION_OPEN}\n{question}\n{QUESTION_CLOSE}\n{ANSWER_OPEN}\n{answer}\n{ANSWER_CLOSE}"
+    return [{"role": "system", "content": LANGUAGE_CHECK_PROMPT}, {"role": "user", "content": user}]
 
 
 async def ask(llm: Any, df: pd.DataFrame | None = None, **settings: Any) -> AgentResult:
@@ -283,3 +290,81 @@ async def test_a_slow_tool_does_not_block_the_event_loop(mocker: MockerFixture) 
     task.cancel()
 
     assert ticks >= 10
+
+
+async def test_check_off_makes_no_extra_call() -> None:
+    llm = ScriptedLLM([AssistantTurnFactory.text("Eight rows.")])
+
+    await ask(llm, answer_language_check=False)
+
+    assert len(llm.messages) == 1
+
+
+async def test_check_on_adds_one_call_without_tools_and_returns_its_text() -> None:
+    llm = ScriptedLLM([AssistantTurnFactory.text("Eight rows."), AssistantTurnFactory.text("Вісім рядків.")])
+
+    result = await ask(llm, answer_language_check=True)
+
+    assert result == AgentResult(answer="Вісім рядків.", steps=[], charts=[])
+    assert len(llm.messages) == 2
+    assert llm.tools[1] == []
+    expected = match_language_request(ChatMessageFactory.build().content, "Eight rows.")
+    assert llm.messages[1] == expected
+
+
+async def test_check_keeps_steps_and_charts_and_is_not_a_step() -> None:
+    llm = ScriptedLLM(
+        [
+            AssistantTurnFactory.calls(TOOL_CALL),
+            AssistantTurnFactory.text("Done."),
+            AssistantTurnFactory.text("Готово."),
+        ]
+    )
+
+    result = await ask(llm, answer_language_check=True)
+
+    assert result.answer == "Готово."
+    assert [s.tool for s in result.steps] == ["preview_rows"]
+    assert result.charts == []
+
+
+async def test_check_runs_on_the_step_limit_answer() -> None:
+    fixed = STEP_LIMIT_ANSWER.format(steps=1)
+    llm = ScriptedLLM([AssistantTurnFactory.calls(TOOL_CALL), AssistantTurnFactory.text("Translated, 1 step.")])
+
+    result = await ask(llm, answer_language_check=True, max_steps=1)
+
+    assert result.answer == "Translated, 1 step."
+    assert llm.messages[1] == match_language_request(ChatMessageFactory.build().content, fixed)
+
+
+async def test_agent_timeout_means_no_check_call() -> None:
+    llm = SlowCallLLM([AssistantTurnFactory.text("Late."), AssistantTurnFactory.text("Unused.")], slow_call=0)
+
+    with pytest.raises(AgentTimeoutError):
+        await ask(llm, answer_language_check=True, agent_timeout_s=0.2, llm_timeout_s=0.1)
+
+    assert llm.calls == 1
+
+
+async def test_a_check_that_times_out_keeps_the_unchecked_answer() -> None:
+    llm = SlowCallLLM([AssistantTurnFactory.text("Eight rows."), AssistantTurnFactory.text("Late.")], slow_call=1)
+
+    result = await ask(llm, answer_language_check=True, agent_timeout_s=0.2, llm_timeout_s=0.1)
+
+    assert result == AgentResult(answer="Eight rows.", steps=[], charts=[])
+
+
+async def test_a_failing_check_keeps_the_unchecked_answer() -> None:
+    llm = ScriptedLLM([AssistantTurnFactory.text("Eight rows."), ProviderError()])
+
+    result = await ask(llm, answer_language_check=True)
+
+    assert result.answer == "Eight rows."
+
+
+async def test_an_invalid_key_in_the_check_propagates() -> None:
+    llm = ScriptedLLM([AssistantTurnFactory.text("Eight rows."), InvalidApiKeyError()])
+
+    with pytest.raises(InvalidApiKeyError):
+        await ask(llm, answer_language_check=True)

@@ -26,6 +26,9 @@ The agent never runs code the model writes. It can only call seven fixed tools o
 | `find_outliers`, `correlation` | Unusual values; which number columns move together |
 | `make_chart` | A bar, line, pie, histogram or scatter chart (PNG) |
 
+- `make_chart` takes an optional `series` column for bar and line charts: one bar or line per value of a text or
+  true/false column, at most 8 values.
+- `aggregate` with `mean` on a true/false column gives the percent of true values (`pct_true_<column>`).
 - `data/` reads a CSV (UTF-8 or cp1251, `,` `;` or tab, decimal commas) into typed columns and keeps datasets in memory.
 - `tools/registry.py` has `tool_schemas()` (the JSON schemas the model sees, built from the argument models) and
   `execute()` (bad arguments come back as an `error:` text the model can fix; real bugs still raise).
@@ -36,7 +39,8 @@ The agent never runs code the model writes. It can only call seven fixed tools o
 A hand-written agent loop asks Groq (`openai/gpt-oss-120b`) which of the seven tools to call, runs them, and sends the
 results back until the model answers. The user's Groq key comes with each request in the `X-Groq-Api-Key` header; the
 server never stores or logs it. Settings (model, timeouts, step and history limits) are the `ANALYST_*` variables in
-`.env.example`. The design is in `specs/agent-api/SPEC.md`.
+`.env.example`. After the answer, one extra model call returns it in the language of the question; switch it off with
+`ANALYST_ANSWER_LANGUAGE_CHECK=false`. The design is in `specs/agent-api/SPEC.md` and `specs/answer-quality/SPEC.md`.
 
 Run the API locally:
 ```

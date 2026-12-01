@@ -8,6 +8,7 @@ from typing import Any
 
 import pandas as pd
 
+from llm_data_analyst.backend.agent.language import match_language
 from llm_data_analyst.backend.agent.prompts import (
     INVALID_ARGUMENTS_SUMMARY,
     INVALID_ARGUMENTS_TEXT,
@@ -45,11 +46,25 @@ class _Run:
 async def run_agent(
     llm: LLMClient, api_key: str, df: pd.DataFrame, conversation: list[ChatMessage], settings: Settings
 ) -> AgentResult:
+    deadline = asyncio.get_running_loop().time() + settings.agent_timeout_s
     try:
-        async with asyncio.timeout(settings.agent_timeout_s):
-            return await _run(llm, api_key, df, conversation, settings)
+        async with asyncio.timeout_at(deadline):
+            result = await _run(llm, api_key, df, conversation, settings)
     except TimeoutError as exc:
         raise AgentTimeoutError from exc
+    if not settings.answer_language_check:
+        return result
+    answer = await _checked(llm, api_key, conversation[-1].content, result.answer, deadline)
+    return AgentResult(answer=answer, steps=result.steps, charts=result.charts)
+
+
+async def _checked(llm: LLMClient, api_key: str, question: str, answer: str, deadline: float) -> str:
+    """The answer in the question's language; the unchecked answer when the check runs out of time."""
+    try:
+        async with asyncio.timeout_at(deadline):
+            return await match_language(llm, api_key, question, answer)
+    except TimeoutError:
+        return answer
 
 
 async def _run(

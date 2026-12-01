@@ -28,3 +28,4 @@ class SettingsFactory(ModelFactory[Settings]):
     max_tool_calls_per_step = 4
     history_messages = 10
     max_message_chars = 2000
+    answer_language_check = False

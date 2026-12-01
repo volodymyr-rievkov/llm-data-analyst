@@ -22,7 +22,7 @@ _DEFAULT_LIMIT = 20
 _BUCKET_FORMATS = {"day": "%Y-%m-%d", "month": "%Y-%m", "year": "%Y"}
 _METRIC_KINDS: dict[str, tuple[ColumnKind, ...]] = {
     "sum": ("number",),
-    "mean": ("number",),
+    "mean": ("number", "boolean"),
     "median": ("number",),
     "min": ("number", "date"),
     "max": ("number", "date"),
@@ -62,6 +62,7 @@ class _Plan:
     bucket: DateBucket | None
     sort: Sort
     as_share: bool
+    percent: bool
     value_name: str
 
 
@@ -89,6 +90,7 @@ def aggregate_groups(df: pd.DataFrame, spec: GroupSpec) -> pd.DataFrame:
 def _make_plan(df: pd.DataFrame, spec: GroupSpec) -> _Plan:
     groups = _resolve_groups(df, spec.group_by)
     metric = _resolve_metric(df, spec)
+    percent = _is_percent(df, metric, spec.agg)
     _check_bucket(df, groups, spec.date_bucket)
     _check_share(spec)
     return _Plan(
@@ -98,7 +100,8 @@ def _make_plan(df: pd.DataFrame, spec: GroupSpec) -> _Plan:
         bucket=spec.date_bucket,
         sort=spec.sort or _default_sort(df, groups),
         as_share=spec.as_share,
-        value_name=_value_name(spec.agg, metric, groups),
+        percent=percent,
+        value_name=_value_name(spec.agg, metric, groups, percent=percent),
     )
 
 
@@ -124,6 +127,11 @@ def _resolve_metric(df: pd.DataFrame, spec: GroupSpec) -> str | None:
     return metric
 
 
+def _is_percent(df: pd.DataFrame, metric: str | None, agg: str) -> bool:
+    """A mean of a true/false column is reported as the percent of true."""
+    return agg == "mean" and metric is not None and column_kind(df[metric]) == "boolean"
+
+
 def _check_bucket(df: pd.DataFrame, groups: list[str], bucket: DateBucket | None) -> None:
     if bucket is not None and not _date_groups(df, groups):
         raise _bucket_without_date()
@@ -142,9 +150,9 @@ def _default_sort(df: pd.DataFrame, groups: list[str]) -> Sort:
     return "group_asc" if _date_groups(df, groups) else "value_desc"
 
 
-def _value_name(agg: str, metric: str | None, groups: list[str]) -> str:
-    """`sum_qty`, or `count` with no metric; never the same as a group column."""
-    name = "count" if metric is None else f"{agg}_{metric}"
+def _value_name(agg: str, metric: str | None, groups: list[str], *, percent: bool = False) -> str:
+    """`sum_qty`, `pct_true_flag`, or `count` with no metric; never the same as a group column."""
+    name = "count" if metric is None else f"{'pct_true' if percent else agg}_{metric}"
     while name in groups:
         name += "_"
     return name
@@ -170,7 +178,7 @@ def _aggregate(keys: pd.DataFrame, values: pd.Series, plan: _Plan) -> pd.DataFra
         table = _reduce(grouped, plan.agg).rename(plan.value_name).reset_index()
     else:
         table = pd.DataFrame({plan.value_name: [_reduce(values, plan.agg)]})
-    return _round(table, plan.value_name)
+    return _round(table, plan)
 
 
 def _reduce(values: Any, agg: str) -> Any:  # noqa: ANN401
@@ -178,9 +186,12 @@ def _reduce(values: Any, agg: str) -> Any:  # noqa: ANN401
     return values.sum(min_count=1) if agg == "sum" else values.agg(agg)
 
 
-def _round(table: pd.DataFrame, value_name: str) -> pd.DataFrame:
-    if pd.api.types.is_float_dtype(table[value_name]):
-        table[value_name] = table[value_name].round(DECIMALS)
+def _round(table: pd.DataFrame, plan: _Plan) -> pd.DataFrame:
+    name = plan.value_name
+    if plan.percent:
+        table[name] = (table[name].astype("Float64") * 100).round(_SHARE_DECIMALS)
+    elif pd.api.types.is_float_dtype(table[name]):
+        table[name] = table[name].round(DECIMALS)
     return table
 
 

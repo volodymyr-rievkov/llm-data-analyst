@@ -112,6 +112,7 @@ Ops: `==`, `!=`, `>`, `>=`, `<`, `<=`, `in`, `contains`.
 `group_aggregate(df, spec, settings) -> GroupResult(table, total_groups)`, where `spec` is a frozen `GroupSpec(group_by, metric, agg, date_bucket, sort, limit, as_share)`. `aggregate_groups(df, spec) -> DataFrame` returns every group with no limit (charts need the rest for "Other").
 - `agg` ∈ `sum, mean, median, min, max, count`. `sum/mean/median` need a number metric; `min/max` need number or date;
   `count` takes any metric (counts non-null) or no metric (counts rows). A `sum` of only empty values is empty, not 0.
+  **Changed by `specs/answer-quality/SPEC.md` (C):** `mean` also takes a boolean metric (percent of true, `pct_true_<metric>`).
 - `group_by`: 0–2 columns. Empty means one overall value. Rows with a null in a group column are dropped.
 - `date_bucket` ∈ `day, month, year`: applied to every date column in `group_by`, labels `2024-03-05`, `2024-03`, `2024`.
   Given without a date column in `group_by` → `ToolError`. A date column in `group_by` without a bucket is used as-is
@@ -147,6 +148,7 @@ formatting). `summary` is one short line for the UI, e.g. `5 groups`, `12 rows m
    per pair sorted by |r| descending: `a vs b: 0.83 (n=1200)`. A pair with no variation or fewer than 3 shared rows →
    `n/a`.
 7. **`make_chart(kind, x, y=None, agg="sum", filters=[], date_bucket=None, bins=10, title=None)`**. See Charts.
+   **Changed by `specs/answer-quality/SPEC.md` (B):** a `series` argument splits bar and line charts by a second column.
 
 ## Charts
 Rendering uses matplotlib's object API (`matplotlib.figure.Figure` + `FigureCanvasAgg`), **not `pyplot`**: no global

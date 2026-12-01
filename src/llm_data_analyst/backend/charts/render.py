@@ -17,6 +17,7 @@ _MAX_TICKS = 12
 _MAX_LABEL_CHARS = 24
 MAX_TITLE_CHARS = 100
 _ROTATE_ABOVE = 6
+_GROUP_WIDTH = 0.8  # total width of the side-by-side bars of one category
 
 _SURFACE = "#ffffff"
 _INK = "#191919"
@@ -32,6 +33,7 @@ class Labels:
     title: str
     x: str = ""
     y: str = ""
+    legend: str = ""  # the legend title of a split chart
 
 
 def render_bar(categories: Sequence[str], values: Sequence[float], labels: Labels) -> bytes:
@@ -45,6 +47,36 @@ def render_line(categories: Sequence[str], values: Sequence[float], labels: Labe
     figure, axes = _canvas(labels)
     axes.plot(range(len(values)), values, color=_SERIES, linewidth=2, marker="o", markersize=4)
     _name_categories(axes, categories)
+    return _to_png(figure)
+
+
+def render_grouped_bar(
+    categories: Sequence[str], series: Sequence[tuple[str, Sequence[float]]], labels: Labels
+) -> bytes:
+    figure, axes = _canvas(labels)
+    width = _GROUP_WIDTH / len(series)
+    for index, (name, values) in enumerate(series):
+        shift = (index - (len(series) - 1) / 2) * width
+        axes.bar(
+            [position + shift for position in range(len(values))],
+            values,
+            width=width,
+            color=_CATEGORICAL[index],
+            label=name,
+        )
+    _name_categories(axes, categories)
+    _legend(figure, labels)
+    return _to_png(figure)
+
+
+def render_lines(categories: Sequence[str], series: Sequence[tuple[str, Sequence[float]]], labels: Labels) -> bytes:
+    figure, axes = _canvas(labels)
+    for index, (name, values) in enumerate(series):
+        axes.plot(
+            range(len(values)), values, color=_CATEGORICAL[index], linewidth=2, marker="o", markersize=4, label=name
+        )
+    _name_categories(axes, categories)
+    _legend(figure, labels)
     return _to_png(figure)
 
 
@@ -116,6 +148,14 @@ def _name_categories(axes: Axes, categories: Sequence[str]) -> None:
         rotation=45 if slanted else 0,
         ha="right" if slanted else "center",
     )
+
+
+def _legend(figure: Figure, labels: Labels) -> None:
+    """Outside the plot on the right, so it never covers a bar or a line."""
+    legend = figure.legend(loc="outside right upper", title=_short(labels.legend, MAX_TITLE_CHARS), frameon=False)
+    legend.get_title().set_color(_INK)
+    for text in legend.get_texts():
+        text.set_color(_INK)
 
 
 def _slice_color(index: int, name: str) -> str:

@@ -105,6 +105,77 @@ def test_a_value_column_never_overwrites_a_group_column() -> None:
     assert run(df, group_by=("count",), agg="count", sort="group_asc") == {"count": ["x", "y"], "count_": [2, 1]}
 
 
+# --- mean on true/false columns ----------------------------------------------------------------
+
+
+def flags(groups: list[Any], values: list[Any]) -> pd.DataFrame:
+    return pd.DataFrame({"g": pd.Series(groups, dtype="str"), "flag": pd.Series(values, dtype="boolean")})
+
+
+def test_mean_of_a_boolean_column_is_the_percent_of_true_per_group() -> None:
+    df = flags(["a", "a", "a", "b", "b"], [True, False, False, True, True])
+
+    table = run(df, group_by=("g",), metric="flag", agg="mean", sort="group_asc")
+
+    assert table == {"g": ["a", "b"], "pct_true_flag": [33.33, 100.0]}
+
+
+def test_mean_of_a_boolean_column_overall() -> None:
+    df = flags(["a", "a", "b", "b"], [True, False, False, False])
+
+    assert run(df, metric="flag", agg="mean") == {"pct_true_flag": [25.0]}
+
+
+def test_mean_of_a_boolean_column_ignores_empty_cells() -> None:
+    df = flags(["a", "a", "a"], [True, False, None])
+
+    assert run(df, group_by=("g",), metric="flag", agg="mean") == {"g": ["a"], "pct_true_flag": [50.0]}
+
+
+def test_mean_of_a_boolean_group_with_only_empty_cells_is_empty() -> None:
+    df = flags(["a", "b"], [True, None])
+
+    table = run(df, group_by=("g",), metric="flag", agg="mean", sort="group_asc")
+
+    assert table["g"] == ["a", "b"]
+    assert table["pct_true_flag"][0] == 100.0
+    assert pd.isna(table["pct_true_flag"][1])
+
+
+def test_the_overall_mean_of_a_boolean_column_with_only_empty_cells_is_empty() -> None:
+    df = flags(["a", "b"], [None, None])
+
+    assert pd.isna(run(df, metric="flag", agg="mean")["pct_true_flag"][0])
+
+
+def test_the_percent_column_never_overwrites_a_group_column() -> None:
+    df = pd.DataFrame(
+        {"pct_true_flag": pd.Series(["x", "y"], dtype="str"), "flag": pd.Series([True, False], dtype="boolean")}
+    )
+
+    table = run(df, group_by=("pct_true_flag",), metric="flag", agg="mean", sort="group_asc")
+
+    assert table == {"pct_true_flag": ["x", "y"], "pct_true_flag_": [100.0, 0.0]}
+
+
+@pytest.mark.parametrize("agg", ["sum", "median"])
+def test_sum_and_median_still_refuse_a_boolean_metric(agg: str) -> None:
+    with pytest.raises(ToolError, match="needs a number column, but 'flag' is a boolean"):
+        run(flags(["a"], [True]), metric="flag", agg=agg)
+
+
+def test_mean_of_a_text_column_names_both_kinds() -> None:
+    with pytest.raises(ToolError) as error:
+        run(metric="region", agg="mean")
+
+    assert str(error.value) == "'mean' needs a number or boolean column, but 'region' is a text column."
+
+
+def test_a_share_of_a_boolean_mean_is_still_refused() -> None:
+    with pytest.raises(ToolError, match="share"):
+        run(flags(["a"], [True]), metric="flag", agg="mean", as_share=True)
+
+
 # --- date buckets -------------------------------------------------------------------------------
 
 

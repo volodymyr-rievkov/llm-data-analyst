@@ -75,10 +75,11 @@ class GroqClient:
         payload: dict[str, Any] = {
             "model": self._model,
             "messages": messages,
-            "tools": tools,
-            "tool_choice": "auto",
             "temperature": 0,
         }
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = "auto"
         if self._reasoning_effort is not None:
             payload["reasoning_effort"] = self._reasoning_effort
         return payload

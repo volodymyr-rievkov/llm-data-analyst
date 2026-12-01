@@ -335,3 +335,156 @@ def test_a_scatter_with_no_complete_pairs_is_a_tool_error() -> None:
 def test_the_tool_is_named_and_described_for_the_model() -> None:
     assert CHART.name == "make_chart"
     assert "chart" in CHART.description.lower()
+
+
+# --- series (split bar and line) ----------------------------------------------------------------
+
+
+def nine_values() -> pd.DataFrame:
+    return DataFrameFactory.build({"g": ["a", "b"] * 5, "s": [f"v{i}" for i in range(9)] + [None], "v": range(10)})
+
+
+def test_a_split_bar_returns_a_long_table_one_png_and_names_the_series() -> None:
+    output = chart(kind="bar", x="region", y="qty", series="product")
+
+    assert lines(output) == [
+        "Chart #1 created: bar, sum of qty by region and product",
+        "<data>",
+        "region,product,sum_qty",
+        "S,a,4",
+        "S,b,11",
+        "N,a,4",
+        "N,b,2",
+        "</data>",
+    ]
+    assert output.summary == "bar chart: sum of qty by region and product"
+    assert output.charts[0].title == "sum of qty by region and product"
+    assert [c.id for c in output.charts] == [1]
+    assert png_size(output.charts[0].png) == (800, 500)
+
+
+def test_a_split_bar_without_y_counts_rows() -> None:
+    output = chart(kind="bar", x="region", series="product")
+
+    assert lines(output)[0] == "Chart #1 created: bar, count by region and product"
+
+
+def test_a_split_bar_cuts_the_smallest_groups_and_says_so_without_other() -> None:
+    output = chart(ToolContextFactory.build(chart_top_n=1), kind="bar", x="region", y="qty", series="product")
+
+    assert lines(output)[1] == "1 more groups are not shown"
+    assert lines(output)[3:6] == ["region,product,sum_qty", "S,a,4", "S,b,11"]
+    assert "Other" not in output.text
+
+
+def test_a_split_line_over_dates_defaults_to_months_and_keeps_every_point() -> None:
+    output = chart(ToolContextFactory.build(chart_top_n=1), kind="line", x="day", y="qty", series="product")
+
+    assert lines(output) == [
+        "Chart #1 created: line, sum of qty by day and product",
+        "<data>",
+        "day,product,sum_qty",
+        "2024-01,a,8",
+        "2024-01,b,2",
+        "2024-02,a,7",
+        "2025-01,b,11",
+        "</data>",
+    ]
+    assert png_size(output.charts[0].png) == (800, 500)
+
+
+def test_a_split_line_uses_the_requested_date_bucket() -> None:
+    output = chart(kind="line", x="day", y="qty", series="product", date_bucket="year")
+
+    assert lines(output)[3:6] == ["2024,a,15", "2024,b,2", "2025,b,11"]
+
+
+def test_a_split_chart_takes_a_true_false_series_and_a_given_title() -> None:
+    df = DataFrameFactory.build({"g": ["a", "a", "b"], "ok": pd.Series([True, False, True], dtype="boolean")})
+
+    output = chart(ToolContextFactory.build(df), kind="bar", x="g", series="ok", title="My title")
+
+    assert lines(output)[3:6] == ["a,false,1", "a,true,1", "b,true,1"]
+    assert output.charts[0].title == "My title"
+
+
+def test_a_split_chart_works_with_cyrillic_columns_and_names() -> None:
+    df = DataFrameFactory.build({"група": ["Дім", "Дім", "Сад", "Сад"], "стать": ["ж", "ч"] * 2, "бал": [1, 2, 3, 4]})
+
+    output = chart(ToolContextFactory.build(df), kind="bar", x="ГРУПА", y="бал", series="Стать")
+
+    assert lines(output)[0] == "Chart #1 created: bar, sum of бал by група and стать"
+    assert lines(output)[3:7] == ["Сад,ж,3", "Сад,ч,4", "Дім,ж,1", "Дім,ч,2"]
+    assert png_size(output.charts[0].png) == (800, 500)
+
+
+def test_a_split_chart_number_continues_from_the_charts_already_made() -> None:
+    output = chart(ToolContextFactory.build(chart_count=1), kind="bar", x="region", series="product")
+
+    assert lines(output)[0].startswith("Chart #2 created")
+    assert output.charts[0].id == 2
+
+
+@pytest.mark.parametrize("kind", ["pie", "hist", "scatter"])
+def test_series_is_refused_for_other_chart_kinds(kind: str) -> None:
+    with pytest.raises(ToolError, match=r"^series works only with bar and line charts\.$"):
+        chart(kind=kind, x="qty", y="price", series="product")
+
+
+def test_series_must_differ_from_x_even_in_another_case() -> None:
+    with pytest.raises(ToolError, match=r"^series must be a different column from x\.$"):
+        chart(kind="bar", x="region", series="REGION")
+
+
+@pytest.mark.parametrize(("series", "kind"), [("qty", "number"), ("day", "date")])
+def test_series_needs_a_text_or_boolean_column(series: str, kind: str) -> None:
+    message = f"series needs a text or boolean column, but '{series}' is a {kind} column."
+
+    with pytest.raises(ToolError) as error:
+        chart(kind="bar", x="region", series=series)
+
+    assert str(error.value) == message
+
+
+def test_series_with_more_than_eight_values_is_refused() -> None:
+    with pytest.raises(ToolError) as error:
+        chart(ToolContextFactory.build(nine_values()), kind="bar", x="g", series="s")
+
+    assert str(error.value) == "series 's' has 9 values, but a chart shows at most 8. Filter it to fewer values first."
+
+
+def test_series_with_eight_values_or_filtered_down_is_allowed() -> None:
+    df = nine_values()
+    filters = [{"column": "s", "operator": "!=", "value": "v8"}]
+
+    assert chart(ToolContextFactory.build(df), kind="bar", x="g", series="s", filters=filters).charts
+
+
+def test_the_series_checks_run_in_the_order_of_the_spec() -> None:
+    with pytest.raises(ToolError, match="different column"):
+        chart(kind="bar", x="qty", series="qty")
+    with pytest.raises(ToolError, match="text or boolean"):
+        chart(ToolContextFactory.build(nine_values()), kind="bar", x="g", series="v")
+    with pytest.raises(ToolError, match="at most 8"):
+        chart(ToolContextFactory.build(nine_values()), kind="line", x="g", series="s")
+
+
+def test_the_existing_line_x_check_still_applies_with_a_series() -> None:
+    with pytest.raises(ToolError, match="line chart needs a date or number column"):
+        chart(kind="line", x="region", series="product")
+
+
+def test_an_unknown_series_column_is_a_tool_error() -> None:
+    with pytest.raises(ToolError, match="nope"):
+        chart(kind="bar", x="region", series="nope")
+
+
+def test_a_split_chart_with_nothing_to_plot_is_a_tool_error() -> None:
+    df = DataFrameFactory.build({"g": ["a", "b"], "s": ["m", "f"], "v": pd.Series([None, None], dtype="float64")})
+
+    with pytest.raises(ToolError, match="no rows to plot"):
+        chart(ToolContextFactory.build(df), kind="bar", x="g", y="v", series="s")
+
+
+def test_the_series_argument_is_described_for_the_model() -> None:
+    assert "bar and line" in ChartArgs.model_json_schema()["properties"]["series"]["description"]

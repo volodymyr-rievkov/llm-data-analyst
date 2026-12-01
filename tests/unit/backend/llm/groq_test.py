@@ -77,6 +77,18 @@ async def test_sends_expected_request() -> None:
     }
 
 
+async def test_omits_tools_and_tool_choice_when_there_are_no_tools() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=GroqReplyFactory.content("ok"))
+
+    await make_client(handler).complete(MESSAGES, [], api_key=API_KEY)
+
+    assert json.loads(seen[0].content) == {"model": MODEL, "messages": MESSAGES, "temperature": 0}
+
+
 @pytest.mark.parametrize("effort", ["low", "medium", "high"])
 async def test_sends_reasoning_effort_when_configured(effort: str) -> None:
     seen: list[httpx.Request] = []

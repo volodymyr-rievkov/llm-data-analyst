@@ -2,6 +2,7 @@
 
 from typing import Any
 
+import pandas as pd
 import pydantic
 import pytest
 
@@ -68,6 +69,20 @@ def test_aggregate_groups_and_reports_rows_and_groups() -> None:
     ]
     assert output.summary == "3 groups"
     assert not output.is_error
+
+
+def test_aggregate_mean_of_a_boolean_column_returns_the_percent_of_true() -> None:
+    df = DataFrameFactory.build(
+        {
+            "region": pd.Series(["N", "N", "S", "S"], dtype="str"),
+            "is_returned": pd.Series([True, False, False, None], dtype="boolean"),
+        }
+    )
+    args = AggregateArgs(group_by=["region"], metric="is_returned", agg="mean", sort="group_asc")
+
+    output = aggregate(ToolContextFactory.build(df), args)
+
+    assert output.text.splitlines()[2:] == ["<data>", "region,pct_true_is_returned", "N,50", "S,0", "</data>"]
 
 
 def test_aggregate_applies_the_filters_first() -> None:

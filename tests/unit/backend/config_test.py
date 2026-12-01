@@ -26,6 +26,7 @@ DEFAULTS = {
     "max_tool_calls_per_step": 4,
     "history_messages": 10,
     "max_message_chars": 2000,
+    "answer_language_check": True,
 }
 NUMERIC_FIELDS = [
     field for field, default in DEFAULTS.items() if isinstance(default, int | float) and not isinstance(default, bool)
@@ -61,6 +62,12 @@ def test_env_overrides_each_text_field(clean_env: pytest.MonkeyPatch, field: str
     clean_env.setenv(f"ANALYST_{field.upper()}", value)
 
     assert getattr(Settings(), field) == value
+
+
+def test_env_overrides_answer_language_check(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("ANALYST_ANSWER_LANGUAGE_CHECK", "false")
+
+    assert Settings().answer_language_check is False
 
 
 @pytest.mark.parametrize("field", POSITIVE_FIELDS)

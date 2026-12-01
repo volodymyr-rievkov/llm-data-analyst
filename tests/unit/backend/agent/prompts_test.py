@@ -16,24 +16,24 @@ RULES = [
     prompts.RULE_CANNOT,
     prompts.RULE_DATA,
     prompts.RULE_CHARTS,
-    prompts.RULE_STYLE,
 ]
 COLUMNS = [ColumnInfo(name="city", kind="text"), ColumnInfo(name="age", kind="number")]
 
 
 def dataset_block(prompt: str) -> str:
-    return prompt[prompt.index("The dataset has") :]
+    """The block between the rules and the closing style rule."""
+    return prompt[prompt.index("The dataset has") : prompt.rindex(prompts.RULE_STYLE)].rstrip()
 
 
-@pytest.mark.parametrize("rule", RULES)
+@pytest.mark.parametrize("rule", [*RULES, prompts.RULE_STYLE])
 def test_prompt_contains_each_rule(rule: str) -> None:
     assert rule in prompts.build_system_prompt(3, COLUMNS)
 
 
-def test_prompt_is_rules_then_dataset_block_joined_by_blank_lines() -> None:
+def test_prompt_is_rules_then_dataset_block_then_style_joined_by_blank_lines() -> None:
     block = "The dataset has 3 rows. Columns (name and kind):\n<data>\n- city (text)\n- age (number)\n</data>"
 
-    assert prompts.build_system_prompt(3, COLUMNS) == "\n\n".join([*RULES, block])
+    assert prompts.build_system_prompt(3, COLUMNS) == "\n\n".join([*RULES, block, prompts.RULE_STYLE])
 
 
 def test_data_rule_names_the_fence_tags() -> None:
@@ -41,10 +41,11 @@ def test_data_rule_names_the_fence_tags() -> None:
     assert delimiters.DATA_CLOSE in prompts.RULE_DATA
 
 
-def test_dataset_block_is_last() -> None:
+def test_style_rule_is_last() -> None:
     prompt = prompts.build_system_prompt(3, COLUMNS)
 
-    assert prompt.endswith(delimiters.DATA_CLOSE)
+    assert prompt.endswith(prompts.RULE_STYLE)
+    assert prompt.index(delimiters.DATA_CLOSE) < prompt.index(prompts.RULE_STYLE)
 
 
 def test_block_lists_every_column_with_its_kind_and_the_row_count() -> None:
@@ -83,7 +84,12 @@ def test_long_column_name_is_cut() -> None:
 
 
 def test_style_rule_follows_the_question_not_the_data_language() -> None:
-    assert "even if the data" in prompts.RULE_STYLE
+    assert "same language as the user's last message" in prompts.RULE_STYLE
+    assert "does not matter" in prompts.RULE_STYLE
+
+
+def test_charts_rule_forbids_describing_a_chart_that_was_not_made() -> None:
+    assert "never describe a chart that was not made" in prompts.RULE_CHARTS
 
 
 def test_schema_rule_says_the_row_count_is_already_listed() -> None:

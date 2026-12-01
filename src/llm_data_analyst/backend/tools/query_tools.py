@@ -22,7 +22,13 @@ class AggregateArgs(ToolArgs):
         description="Up to two columns to group by. Leave empty for one overall value.",
     )
     metric: str | None = Field(default=None, description="Column to aggregate. Optional only when agg is 'count'.")
-    agg: Agg = Field(default="sum", description="How to combine the metric. sum, mean and median need a number column.")
+    agg: Agg = Field(
+        default="sum",
+        description=(
+            "How to combine the metric. sum and median need a number column; "
+            "mean also takes a true/false column and then gives the percent of true values."
+        ),
+    )
     filters: list[Filter] = Field(default_factory=list, description=_FILTERS_HELP)
     sort: Sort | None = Field(
         default=None, description="Order of the groups. Default: by date for dates, else largest first."
@@ -85,7 +91,7 @@ AGGREGATE = Tool(
     description=(
         "Compute totals, averages, counts, minimums or maximums, optionally per group (by one or two columns, "
         "or by day, month or year of a date column). Use it for any question about 'how many', 'how much', "
-        "'average', 'top' or 'share'."
+        "'average', 'top', 'share' or 'rate'."
     ),
     args_model=AggregateArgs,
     run=aggregate,
