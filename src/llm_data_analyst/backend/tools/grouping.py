@@ -10,6 +10,7 @@ from llm_data_analyst.backend.data.kinds import column_kind
 from llm_data_analyst.backend.domain.errors import ToolError
 from llm_data_analyst.backend.domain.models import ColumnKind
 from llm_data_analyst.backend.tools.columns import resolve_column, resolve_columns
+from llm_data_analyst.backend.tools.limits import resolve_limit
 
 Agg = Literal["sum", "mean", "median", "min", "max", "count"]
 DateBucket = Literal["day", "month", "year"]
@@ -66,7 +67,7 @@ class _Plan:
 
 def group_aggregate(df: pd.DataFrame, spec: GroupSpec, settings: Settings) -> GroupResult:
     """Aggregate, then keep the first `limit` groups."""
-    limit = _resolve_limit(spec.limit, settings)
+    limit = resolve_limit(spec.limit, _DEFAULT_LIMIT, settings)
     table = aggregate_groups(df, spec)
     return GroupResult(table=table.head(limit).reset_index(drop=True), total_groups=len(table))
 
@@ -83,15 +84,6 @@ def aggregate_groups(df: pd.DataFrame, spec: GroupSpec) -> pd.DataFrame:
 
 
 # --- checking the spec --------------------------------------------------------------------------
-
-
-def _resolve_limit(limit: int | None, settings: Settings) -> int:
-    cap = settings.max_result_rows
-    if limit is None:
-        return min(_DEFAULT_LIMIT, cap)
-    if not 1 <= limit <= cap:
-        raise _bad_limit(cap)
-    return limit
 
 
 def _make_plan(df: pd.DataFrame, spec: GroupSpec) -> _Plan:
@@ -208,10 +200,6 @@ def _sort(table: pd.DataFrame, plan: _Plan) -> pd.DataFrame:
 
 
 # --- messages the model reads and learns from ---------------------------------------------------
-
-
-def _bad_limit(cap: int) -> ToolError:
-    return ToolError(f"limit must be between 1 and {cap}.")
 
 
 def _too_many_groups(count: int) -> ToolError:

@@ -7,7 +7,7 @@ from functools import reduce
 from typing import Any, Literal
 
 import pandas as pd
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from llm_data_analyst.backend.data.dates import parse_dates
 from llm_data_analyst.backend.data.kinds import column_kind
@@ -46,9 +46,13 @@ class Filter(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    column: str
-    op: Operator
-    value: Scalar | list[Scalar]
+    column: str = Field(description="Column name.")
+    op: Operator = Field(
+        description="==, !=, >, >=, <, <=, in (value is a list) or contains (text only, case-insensitive substring)."
+    )
+    value: Scalar | list[Scalar] = Field(
+        description="What to compare with. Write dates as YYYY-MM-DD. A date without a time covers the whole day."
+    )
 
 
 def apply_filters(df: pd.DataFrame, filters: list[Filter]) -> pd.DataFrame:

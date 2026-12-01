@@ -6,9 +6,10 @@ import io
 import pandas as pd
 
 from llm_data_analyst.backend.config import Settings
-from llm_data_analyst.backend.delimiters import DATA_CLOSE, DATA_OPEN
+from llm_data_analyst.backend.delimiters import DATA_CLOSE, DATA_OPEN, strip_tags
 from llm_data_analyst.backend.tools.cells import format_cell
 
+_FENCE_NEWLINES = 2  # the two line breaks around the body
 _TRUNCATED = "\n[truncated]"
 
 
@@ -19,12 +20,21 @@ def format_table(df: pd.DataFrame, settings: Settings, total: int | None = None)
     return cap_text(_render(df, shown, total, settings), settings)
 
 
+def fence_text(body: str, settings: Settings) -> str:
+    """Free-form lines (already made from data) wrapped in the data fence, cut to fit the character cap."""
+    room = settings.max_result_chars - len(DATA_OPEN) - len(DATA_CLOSE) - _FENCE_NEWLINES
+    return f"{DATA_OPEN}\n{_cut(strip_tags(body), room)}\n{DATA_CLOSE}"
+
+
 def cap_text(text: str, settings: Settings) -> str:
     """Cut a text to the character cap, marking the cut."""
-    limit = settings.max_result_chars
+    return _cut(text, settings.max_result_chars)
+
+
+def _cut(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
-    return (text[: max(limit - len(_TRUNCATED), 0)] + _TRUNCATED)[:limit]
+    return (text[: max(limit - len(_TRUNCATED), 0)] + _TRUNCATED)[: max(limit, 0)]
 
 
 def _rows_that_fit(df: pd.DataFrame, settings: Settings, total: int) -> int:
