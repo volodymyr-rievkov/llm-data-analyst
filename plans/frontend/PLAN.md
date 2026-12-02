@@ -511,6 +511,43 @@ All three gates green; unit 100%, integration ≥ 95%; 1 commit; the report name
 
 ---
 
+## Session S11: real Groq key link, space above the chart title (browser check after S10)
+Branch: `fix/frontend-chart-title-key-link` (from `master`; the earlier sessions are merged).
+**Findings (student, 2026-12-02):**
+1. A chart's title (the `gr.Image` label) is drawn over the upper part of the chart. Cause (Gradio CSS): the label has the
+   class `float`, `label.float { position: absolute }`, so it sits on the picture.
+2. The key field shows the Groq keys address as plain text. Lab 8 shows a real link (`info` is rendered as Markdown).
+**Decision:** the SPEC is already updated ("Verified Gradio facts" → Chart title; "Texts" → `KEY_URL`, `KEY_INFO`; "UI" →
+`CHART_TITLE` and the new `PAGE_CSS`; "Test cases" → texts, ui). No new setting, no backend change.
+
+### Step 11.1: key link
+Files: `src/llm_data_analyst/frontend/texts.py`; tests `tests/unit/frontend/texts_test.py`.
+1. **Red.** Test `KEY_URL` and that `KEY_INFO` is the Markdown link built from it (SPEC literal). Run: fails (no `KEY_URL`).
+   `ui_test.py` (`key_box.info == texts.KEY_INFO`) stays unchanged.
+2. **Green.** `KEY_URL` and `KEY_INFO` exactly as in the SPEC.
+Commit: `fix(frontend): show the groq key page as a real link`.
+
+### Step 11.2: space above the chart title
+Files: `src/llm_data_analyst/frontend/ui.py`; tests `tests/unit/frontend/ui_test.py`.
+1. **Red.** Change the literal in `test_page_css_hides_the_chats_own_share_and_clear_buttons` to the new SPEC literal (a
+   requirement change; say so) and rename it to also mention the chart title. Run: fails because `PAGE_CSS` lacks the rule.
+   `main_test.py` and `main_app_test.py` compare with `PAGE_CSS` itself; run them too.
+2. **Green.** `CHART_TITLE` and `PAGE_CSS` exactly as in the SPEC.
+Commit: `fix(frontend): give the chart title its own space above the image`.
+
+### Step 11.3: gates and browser re-check (student)
+`uv run pre-commit run --all-files`, `uv run pytest -m unit --cov` (100%), `uv run pytest -m integration --cov` (≥ 95%).
+Then `uv run uvicorn llm_data_analyst.main:app --port 8000`, Ctrl+F5: "Get a free key" is a clickable link to
+console.groq.com/keys; a chart's title is a line above the image with a small gap and covers nothing; Share, Clear and the
+divider stay hidden; the download works. If the title still overlaps, report what DevTools shows for the label; do not
+guess another fix.
+Never run `ruff format` on the whole repo; stage files by name; nothing under `specs/` or `plans/` in the code commits.
+
+### S11 done when
+All three gates green; unit 100%, integration ≥ 95%; 2 commits; the report names the new and changed tests and each red step.
+
+---
+
 ## Sessions (how this plan is run)
 Four fresh Sonnet sessions, in order, in the repo folder, on branch `frontend`. Between sessions the student has the work
 reviewed (Opus) and says "next". Each session reads "Read first", does only its steps, keeps all gates green, commits per
@@ -527,6 +564,7 @@ step and ends with the report below. Do not open a PR, do not push.
 | S8 small fixes | 8.1–8.3 | chart files named after their title; no share button |
 | S9 small fix | 9.1–9.2 | CSS hides Gradio's own Share (chart messages) and Clear (chat) buttons |
 | S10 nit | 10.1–10.2 | CSS hides the stray divider right of the chart download button |
+| S11 small fixes | 11.1–11.3 | Groq key hint is a real link; the chart title no longer covers the chart |
 
 **Starting prompt (paste into each session; replace N and the steps):**
 > You are implementing session SN of `plans/frontend/PLAN.md` (steps: …) in this repo, on branch `frontend`. Check that
