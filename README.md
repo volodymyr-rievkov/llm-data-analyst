@@ -1,6 +1,59 @@
 # LLM Data Analyst
 
-An LLM agent that answers questions about an uploaded dataset by calling tools.
+Upload a CSV file, ask a question in plain language, and get an answer with numbers and charts. An LLM agent (Groq,
+`openai/gpt-oss-120b`) picks ready-made tools to look at your table; it never runs code it wrote itself. You bring your own
+free Groq key, the server stores no keys.
+
+- **Service URL:** <SERVICE_URL> (free Render instance, see "Free-tier notes")
+- **Code:** https://github.com/volodymyr-rievkov/llm-data-analyst
+- **Who did what:** solo project by Volodymyr Rievkov.
+
+## Task and tools
+Task: let a person without SQL or pandas skills explore a table by asking questions. The agent can call seven fixed tools:
+
+| Tool | What it does | Example question |
+|---|---|---|
+| `preview_rows` | Shows the first rows of the table | "Show me the first rows" |
+| `describe_column` | Summary of one column (type, range, top values) | "What is in the `payment` column?" |
+| `aggregate` | Sum, mean, count, etc. of a column, grouped by up to two columns | "Total quantity per city?" |
+| `find_rows` | Rows that match filters, sorted | "Which orders were returned in Lviv?" |
+| `find_outliers` | Unusually large or small values in a number column | "Are there outliers in unit_price?" |
+| `correlation` | Which number columns move together | "What correlates with discount?" |
+| `make_chart` | Bar, line, pie, histogram or scatter chart (PNG) | "Plot revenue per month as a line" |
+
+## Architecture
+1. The **web page** (Gradio) takes the Groq key, the CSV and the chat messages.
+2. The **API** (FastAPI, same process) parses the CSV and keeps it in an **in-memory dataset store**.
+3. The **agent loop** sends the question and the tool schemas to Groq.
+4. Groq answers with tool calls; the **tools** run on the stored table (pandas, matplotlib) and return text and charts.
+5. The loop repeats until the model gives a final answer, then the page shows the answer, tool steps and charts.
+6. The model only chooses tools and arguments; no model-written code is executed.
+
+## Run it
+Local (open http://127.0.0.1:8000):
+```
+uv sync
+uv run uvicorn llm_data_analyst.main:app --port 8000
+```
+Docker:
+```
+docker build -t llm-data-analyst .
+docker run --rm -p 7860:7860 llm-data-analyst
+```
+then open http://localhost:7860. Tests: `uv run pytest -m unit` and `uv run pytest -m integration`.
+Settings are `ANALYST_*` environment variables, all listed with defaults in `.env.example`.
+Free Groq key: sign in at https://console.groq.com, open "API Keys", create a key, paste it into the page.
+
+## Free-tier notes
+Deployed on a free Render web service (Docker, 512 MB RAM, one instance, one worker; the dataset store is per process).
+- The service sleeps after about 15 minutes without requests; the first request after that takes about a minute.
+- Memory is lost on sleep or restart, so uploaded datasets disappear; upload the file again.
+- Render settings: `PORT=7860` and health check `/api/health`; the default limits (10 datasets, 5 MB each) are kept.
+- Measured under `docker run --memory=512m` with the default limits: idle about 60-130 MB; a 5 MB CSV (about 67,000 rows,
+  8 columns) takes about 15 MB as a table; ten stored datasets about 320 MB (63% of 512 MB); a chart adds little on top.
+  No OOM kill. The agent itself (a real Groq call) was not part of the measurement.
+
+# Developer notes
 
 ## Setup
 ```

@@ -1,0 +1,7 @@
+.git
+.venv
+.tokensave
+.env
+.env.*
+__pycache__
+*.pyc

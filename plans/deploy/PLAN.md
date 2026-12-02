@@ -17,50 +17,33 @@ Lab 9 of an NLP course: an LLM data-analyst agent. Steps 1–3 built the tools, 
 lab; you never do either.
 
 ## Rules
-Same as step 1 (`plans/data-tools/PLAN.md`, "Rules"). Infrastructure files cannot be unit-tested like code, so: write the
-file-content tests of the SPEC first (red), then the files (green), then verify by really building and running. Never put a
-secret in any file. Commits: conventional, body ≥ 30 chars. Branch protection and merging are the student's.
+Same as step 1 (`plans/data-tools/PLAN.md`, "Rules"), except: infrastructure files get **no unit tests** (decided with the
+student, so no `pyyaml` either). They are verified by really building and running the image, and by the CI smoke run. Never put
+a secret in any file. Commits: conventional, body >= 30 chars. Branch protection and merging are the student's.
 
-## Step 1: tests for the infrastructure files (red)
-Add `tests/unit/infra/` tests from the SPEC "Test cases" (Dockerfile, `.dockerignore`, workflow YAML, README). Use
-`pathlib` to read files from the repo root and `yaml.safe_load` for the workflow (`uv add --dev pyyaml types-pyyaml` if not
-already there). Run them and see them fail because the files do not exist yet.
+## Step 1: Dockerfile and .dockerignore (done)
+- Lab 8's Dockerfile with the module path `llm_data_analyst.main:app`, port 7860, one worker, a non-root user (no fixed uid:
+  that was a HuggingFace rule, Render does not need it). Trimmed to what is needed: no `UV_LINK_MODE`, no `MPLCONFIGDIR`
+  (charts work without it), short `.dockerignore` (`COPY` takes only named files, so tests/plans/specs never enter).
+- Checked in a real container: sample CSV inside the image, charts render as the non-root user.
 
-## Step 2: Dockerfile and .dockerignore (green)
-- Copy lab 8's Dockerfile; change the module path and the comment about HF Spaces (we use Render now; keep uid 1000, it is
-  harmless). Add `ENV MPLCONFIGDIR=/home/app/.cache/matplotlib`.
-- Check that `uv sync --locked --no-dev` installs everything the app imports at runtime (pandas, matplotlib, gradio, fastapi,
-  httpx, pydantic-settings, uvicorn). If something is a dev dependency by mistake, move it with `uv add` (not `--dev`).
-- Check that the sample CSV is present inside the image: `docker run --rm <image> python -c "..."` that opens it via the
-  package path.
-- `.dockerignore` as in the SPEC.
+## Step 2: CI workflow (done)
+`.github/workflows/docker-build.yaml`: job `docker-build`, build without push, start the container, `curl --retry-all-errors`
+on `/api/health` (`--retry-connrefused` alone fails: the port answers before the app is ready), grep the title in `/`
+(saved to a file first, `curl | grep -q` fails under `pipefail`), `docker logs app` on failure. No cleanup step: the runner is
+thrown away. No new secrets or permissions.
 
-## Step 3: CI workflow
-- `.github/workflows/docker-build.yaml`: copy lab 8's, rename the image, add the smoke run: `docker run -d --name app -p
-  7860:7860 <image>`, a loop with `curl --retry-connrefused --retry 20 --retry-delay 2` on `/api/health`, assert body, `curl`
-  `/` and grep the title from `frontend/texts.py`, `docker logs app` on failure, `docker rm -f app` in an `always()` step.
-- Do not add new required secrets or permissions.
+## Step 3: measure the memory (done)
+`docker run --memory=512m --memory-swap=512m` with the default limits. Wait until `/api/health` answers before the first
+upload. Results: idle about 60-130 MB; a 5 MB CSV is about 15 MB as a frame; ten datasets about 320 MB (63%); charts add
+little; no OOM kill. Rule: keep idle + datasets + a chart spike under about 80% of 512 MB (about 410 MB). The defaults pass,
+so no `ANALYST_*` limit is set on Render. The real agent (Groq key) is not part of the measurement.
 
-## Step 4: measure the memory (decides the Render limits)
-Needs Docker locally. If it is not installed, say so plainly, skip the measurement, and keep the conservative values below
-(they are still written to the README as unmeasured).
-1. `docker run -d --memory=512m --memory-swap=512m -p 7860:7860 -e ANALYST_MAX_DATASETS=<n> -e ANALYST_MAX_UPLOAD_BYTES=<b> <image>`.
-2. Idle: record `docker stats --no-stream` memory.
-3. Generate (in the scratchpad, not committed) CSVs of the allowed maximum size with a mix of text and numeric columns; upload
-   `<n>` of them via `curl -F file=@...` to `/api/v1/datasets`; record memory after each.
-4. The agent needs a real Groq key, so it is not part of this measurement. Instead run the tools directly on a stored dataset
-   with a small script inside the container (one `aggregate` and one `make_chart`, which is the heaviest tool) and record the
-   peak. Dataset memory is the dominant cost, chart rendering is the spike on top of it.
-5. Pick the largest `<n>`/`<b>` that keeps idle + datasets + a chart spike below about 80% of 512 MB. Expected result is near
-   `MAX_DATASETS=3`, `MAX_UPLOAD_BYTES=2000000`; use the measured numbers, not the guess.
-6. Record the numbers (idle MB, MB per stored dataset, chosen limits) in the README "Free-tier notes".
+## Step 4: README (done)
+Rewrite per the SPEC "Documentation". The tool table is written by hand from the registry (7 tools; the SPEC first said 8
+by mistake). Leave the real URL as the marker `<SERVICE_URL>` until the student has deployed.
 
-## Step 5: README
-Rewrite per the SPEC "Documentation". The tool table is generated by hand from the registry, and the README test keeps it
-honest. Leave the real URL as the marker `<SERVICE_URL>` until the student has deployed; the README test accepts either the
-marker or an `https://` Render URL.
-
-## Step 6: verify locally
+## Step 5: verify locally
 ```
 uv run pre-commit run --all-files
 uv run pytest -m unit --cov --cov-report=term-missing
@@ -70,10 +53,10 @@ docker run --rm -p 7860:7860 llm-data-analyst     # then: curl localhost:7860/ap
 ```
 Never claim the Docker steps passed if Docker is not available here: say what was checked instead.
 
-## Step 7: hand-over to the student (after the PR is merged)
+## Step 6: hand-over to the student (after the PR is merged)
 Give the student a short click-by-click list (Ukrainian in chat, English in the README):
 1. Render → New → Web Service → the GitHub repo → Runtime Docker, Instance Free, branch `master`.
-2. Environment: `PORT=7860` and the `ANALYST_*` limits from step 4. Health check path `/api/health`. Auto-deploy on.
+2. Environment: `PORT=7860` only (default limits are kept). Health check path `/api/health`. Auto-deploy on.
 3. Wait for the first deploy (the first build is slow), open the URL, `GET /api/health`.
 4. Upload the sample, ask the example questions with their own Groq key, make a chart, download it.
 5. Ask one slower question and check it is not cut off; adjust the timeouts on Render if it is.
@@ -85,8 +68,8 @@ Give the student a short click-by-click list (Ukrainian in chat, English in the 
 `gh pr checks <number> --watch` until green (including `docker-build` with the smoke run). The **student merges**.
 
 ## Final report must state
-Tests added and that each was seen failing first; whether Docker was available locally and what was run or not; the memory
-numbers and chosen limits (or that they are unmeasured); CI result; anything in the SPEC that changed and why.
+Whether Docker was available locally and what was run or not; the memory
+numbers (or that they are unmeasured); CI result; anything in the SPEC that changed and why.
 
 ## Definition of done
 PR checks green, merge triggers a successful Render deploy, `/api/health` is 200, a real question with a chart works on the
