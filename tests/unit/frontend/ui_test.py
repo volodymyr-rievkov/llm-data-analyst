@@ -22,16 +22,11 @@ from llm_data_analyst.frontend.ui import (
 )
 from tests.shared.factories.config import FrontendSettingsFactory
 from tests.shared.factories.frontend import AnswerFactory, ChartImageFactory, DatasetInfoFactory
+from tests.unit.frontend.conftest import UI_MAX_BYTES
 
 CYRILLIC = re.compile("[Ѐ-ӿ]")
 API_KEY = "gsk_test"
 QUESTION = "How many rows?"
-MAX_BYTES = 1000
-
-
-@pytest.fixture
-def demo(backend: Any, charts_dir: Path) -> gr.Blocks:
-    return build_ui(backend, FrontendSettingsFactory.build(max_upload_bytes=MAX_BYTES), charts_dir)
 
 
 def component(demo: gr.Blocks, kind: type, **attrs: Any) -> Any:
@@ -80,7 +75,7 @@ def test_key_box_is_a_password_field_with_a_link_to_get_a_key(demo: gr.Blocks) -
 
 
 def test_file_field_accepts_csv_files_by_path_and_shows_the_size_limit(demo: gr.Blocks) -> None:
-    file = component(demo, gr.File, label=texts.upload_label(MAX_BYTES))
+    file = component(demo, gr.File, label=texts.upload_label(UI_MAX_BYTES))
     assert file.file_types == [".csv"]
     assert file.type == "filepath"
 
@@ -151,7 +146,7 @@ async def test_load_for_ui_returns_the_new_state_and_shows_the_dataset_info(back
     info = DatasetInfoFactory.build()
     backend.upload_dataset.return_value = info
 
-    values = await load_for_ui(str(csv_file), backend, MAX_BYTES)
+    values = await load_for_ui(str(csv_file), backend, UI_MAX_BYTES)
 
     dataset_id, conversation, chat, chatbot, summary, preview = values
     assert (dataset_id, conversation, chat, chatbot) == (info.dataset_id, [], [], [])
@@ -167,7 +162,7 @@ async def test_load_for_ui_turns_a_failure_into_a_gradio_error(backend: Any, tmp
     not_csv.write_text("x")
 
     with pytest.raises(gr.Error) as caught:
-        await load_for_ui(str(not_csv), backend, MAX_BYTES)
+        await load_for_ui(str(not_csv), backend, UI_MAX_BYTES)
 
     assert caught.value.message == texts.MSG_NOT_CSV
     backend.upload_dataset.assert_not_called()

@@ -2,16 +2,20 @@ from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
+import gradio as gr
 import httpx
 import pytest
 from pytest_mock import MockerFixture
 
 from llm_data_analyst.frontend.client import BackendClient
+from llm_data_analyst.frontend.ui import build_ui
+from tests.shared.factories.config import FrontendSettingsFactory
 from tests.shared.factories.frontend import AnswerFactory, DatasetInfoFactory
 
 BASE_URL = "http://backend.test"
 TIMEOUT_S = 12.5
 MAX_BYTES = 10
+UI_MAX_BYTES = 1000
 
 
 class RecordingTransport:
@@ -68,3 +72,8 @@ def csv_file(tmp_path: Path) -> Path:
 @pytest.fixture
 def charts_dir(tmp_path: Path) -> Path:
     return tmp_path / "charts"
+
+
+@pytest.fixture
+def demo(backend: Any, charts_dir: Path) -> gr.Blocks:
+    return build_ui(backend, FrontendSettingsFactory.build(max_upload_bytes=UI_MAX_BYTES), charts_dir)
