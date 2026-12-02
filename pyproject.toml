@@ -41,6 +41,8 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["*_test.py"]
+addopts = ["--strict-markers", "--strict-config", "-ra"]
+xfail_strict = true
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
@@ -51,9 +53,18 @@ markers = [
 [tool.coverage.run]
 source = ["src"]
 branch = true
+relative_files = true
+omit = ["*/__init__.py"]
 
 [tool.coverage.report]
 show_missing = true
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "if __name__ == .__main__.:",
+    "raise NotImplementedError",
+    "@overload",
+    '^\s*\.\.\.$',
+]
 
 [tool.mypy]
 strict = true
