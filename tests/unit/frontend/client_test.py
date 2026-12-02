@@ -93,6 +93,41 @@ async def test_the_timeout_is_passed_on(client: BackendClient, transport: Record
     assert transport.requests[0].extensions["timeout"]["read"] == TIMEOUT_S
 
 
+async def test_get_dataset_sends_a_bare_get_to_the_quoted_id(
+    client: BackendClient, transport: RecordingTransport
+) -> None:
+    transport.response = httpx.Response(200, json=DatasetResponseFactory.build())
+
+    await client.get_dataset("a/b c")
+
+    request = transport.requests[0]
+    assert request.method == "GET"
+    assert request.url.raw_path == b"/api/v1/datasets/a%2Fb%20c"
+    assert request.content == b""
+    assert "x-groq-api-key" not in request.headers
+    assert request.extensions["timeout"]["read"] == TIMEOUT_S
+
+
+async def test_get_dataset_returns_the_parsed_dataset(client: BackendClient, transport: RecordingTransport) -> None:
+    body = DatasetResponseFactory.build()
+    transport.response = httpx.Response(200, json=body)
+
+    info = await client.get_dataset(body["dataset_id"])
+
+    assert isinstance(info, DatasetInfo)
+    assert info.dataset_id == body["dataset_id"]
+    assert info.rows == body["rows"]
+
+
+async def test_upload_and_ask_still_send_post(client: BackendClient, transport: RecordingTransport) -> None:
+    transport.response = httpx.Response(200, json=DatasetResponseFactory.build())
+    await client.upload_dataset("sales.csv", CSV)
+    transport.response = httpx.Response(200, json=AnswerResponseFactory.build())
+    await client.ask("ds1", MESSAGES, API_KEY)
+
+    assert [r.method for r in transport.requests] == ["POST", "POST"]
+
+
 @pytest.mark.parametrize(
     ("code", "message"),
     [
@@ -141,6 +176,51 @@ async def test_dataset_not_found_is_a_dataset_expired_error(
         await client.ask("ds1", MESSAGES, API_KEY)
 
     assert caught.value.message == texts.MSG_DATASET_EXPIRED
+
+
+async def test_get_dataset_not_found_is_a_dataset_expired_error(
+    client: BackendClient, transport: RecordingTransport
+) -> None:
+    transport.response = httpx.Response(404, json=ErrorResponseFactory.build(code="dataset_not_found"))
+
+    with pytest.raises(DatasetExpiredError) as caught:
+        await client.get_dataset("ds1")
+
+    assert caught.value.message == texts.MSG_DATASET_EXPIRED
+
+
+async def test_get_dataset_other_error_code_is_not_a_dataset_expired_error(
+    client: BackendClient, transport: RecordingTransport
+) -> None:
+    transport.response = httpx.Response(500, json=ErrorResponseFactory.build(code="internal_error"))
+
+    with pytest.raises(RequestFailedError) as caught:
+        await client.get_dataset("ds1")
+
+    assert caught.value.message == texts.MSG_GENERIC
+    assert not isinstance(caught.value, DatasetExpiredError)
+
+
+async def test_get_dataset_malformed_body_gives_the_generic_message(
+    client: BackendClient, transport: RecordingTransport
+) -> None:
+    transport.response = httpx.Response(200, json={"dataset_id": "ds1"})
+
+    with pytest.raises(RequestFailedError) as caught:
+        await client.get_dataset("ds1")
+
+    assert caught.value.message == texts.MSG_GENERIC
+
+
+async def test_get_dataset_network_failure_gives_the_generic_message(
+    client: BackendClient, transport: RecordingTransport
+) -> None:
+    transport.response = httpx.ConnectError("refused")
+
+    with pytest.raises(RequestFailedError) as caught:
+        await client.get_dataset("ds1")
+
+    assert caught.value.message == texts.MSG_GENERIC
 
 
 async def test_rate_limit_with_a_retry_after_names_the_wait(

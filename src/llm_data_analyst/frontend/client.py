@@ -21,16 +21,24 @@ class BackendClient:
         self._http = http
 
     async def upload_dataset(self, filename: str, content: bytes) -> DatasetInfo:
-        response = await self._send(self._datasets_url, files={"file": (filename, content, "text/csv")})
+        response = await self._send("POST", self._datasets_url, files={"file": (filename, content, "text/csv")})
+        return _parse(DatasetInfo, response)
+
+    async def get_dataset(self, dataset_id: str) -> DatasetInfo:
+        response = await self._send("GET", self._dataset_url(dataset_id))
         return _parse(DatasetInfo, response)
 
     async def ask(self, dataset_id: str, messages: list[Message], api_key: str) -> Answer:
-        url = f"{self._datasets_url}/{urllib.parse.quote(dataset_id, safe='')}/messages"
-        response = await self._send(url, headers={KEY_HEADER: api_key}, json={"messages": messages})
+        url = f"{self._dataset_url(dataset_id)}/messages"
+        response = await self._send("POST", url, headers={KEY_HEADER: api_key}, json={"messages": messages})
         return _parse(Answer, response)
+
+    def _dataset_url(self, dataset_id: str) -> str:
+        return f"{self._datasets_url}/{urllib.parse.quote(dataset_id, safe='')}"
 
     async def _send(
         self,
+        method: str,
         url: str,
         *,
         headers: dict[str, str] | None = None,
@@ -38,7 +46,9 @@ class BackendClient:
         files: dict[str, tuple[str, bytes, str]] | None = None,
     ) -> httpx.Response:
         try:
-            response = await self._http.post(url, headers=headers, json=json, files=files, timeout=self._timeout)
+            response = await self._http.request(
+                method, url, headers=headers, json=json, files=files, timeout=self._timeout
+            )
         except (httpx.HTTPError, httpx.InvalidURL, UnicodeEncodeError):
             # `from None` drops the original error: its message may quote the key.
             raise RequestFailedError(texts.MSG_GENERIC) from None

@@ -113,6 +113,9 @@ curl http://127.0.0.1:8000/api/health
 # upload a CSV; the reply holds the dataset_id, the columns with their kinds and a preview
 curl -F "file=@data.csv" http://127.0.0.1:8000/api/v1/datasets
 
+# read a stored dataset again (same reply as the upload); 404 dataset_not_found once it has expired
+curl http://127.0.0.1:8000/api/v1/datasets/<dataset_id>
+
 # ask a question about the dataset; the reply holds the answer, the tool steps and the charts (base64 PNG)
 curl -X POST http://127.0.0.1:8000/api/v1/datasets/<dataset_id>/messages   -H "X-Groq-Api-Key: <your-groq-key>" -H "Content-Type: application/json"   -d '{"messages": [{"role": "user", "content": "Total quantity per region?"}]}'
 ```
@@ -126,8 +129,10 @@ upload a CSV (or click "Load sample data") and chat with the agent. The sample i
 with the columns `order_id`, `date`, `city`, `category`, `product`, `quantity`, `unit_price`, `discount`, `payment` and
 `returned`. The key field is a password field; the key is sent with each question and never stored. The chat shows each
 tool call collapsed, the answer, and every chart as an image with a download button (the file is named after the chart
-title). Reloading the page clears the dataset and the chat. Settings: `ANALYST_BACKEND_URL` (unset = call the API in the
-same process) and `ANALYST_REQUEST_TIMEOUT_S`, both in `.env.example`. The design is in `specs/frontend/SPEC.md`.
+title). Reloading the page brings the dataset back while the server still holds it (30 minutes after its last use by
+default, see ANALYST_DATASET_TTL_S) and starts a new chat; paste the key again. Settings: `ANALYST_BACKEND_URL` (unset =
+call the API in the same process) and `ANALYST_REQUEST_TIMEOUT_S`, both in `.env.example`. The design is in
+`specs/frontend/SPEC.md`.
 
 ## Tests
 ```

@@ -1,4 +1,5 @@
 import re
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,7 @@ from llm_data_analyst.frontend.ui import (
     CHAT_BUTTONS,
     CHAT_ELEM_ID,
     CHAT_HEIGHT,
+    DATASET_STORAGE_KEY,
     DELETE_CACHE,
     PAGE_CSS,
     ask_for_ui,
@@ -23,6 +25,7 @@ from llm_data_analyst.frontend.ui import (
     no_change,
     render_chat,
     reset_dataset,
+    restore_for_ui,
 )
 from tests.shared.factories.config import FrontendSettingsFactory
 from tests.shared.factories.frontend import AnswerFactory, ChartImageFactory, DatasetInfoFactory
@@ -93,6 +96,28 @@ def test_dataset_info_is_hidden_at_the_start(demo: gr.Blocks) -> None:
     assert preview.visible is False
     assert preview.interactive is False
     assert len(summary) == 1
+
+
+def test_the_dataset_id_is_kept_under_a_fixed_storage_key() -> None:
+    assert DATASET_STORAGE_KEY == "llm_data_analyst_dataset_id"
+
+
+def test_the_page_keeps_the_dataset_id_in_one_browser_state(demo: gr.Blocks) -> None:
+    state = component(demo, gr.BrowserState)
+    assert state.storage_key == DATASET_STORAGE_KEY
+    assert state.default_value is None
+
+
+@pytest.mark.parametrize("api_name", ["load_dataset", "load_sample", "reset_dataset", "restore_dataset"])
+def test_the_browser_state_is_the_first_output_of_the_dataset_events(demo: gr.Blocks, api_name: str) -> None:
+    assert event(demo, api_name).outputs[0]._id == component(demo, gr.BrowserState)._id
+
+
+def test_the_browser_state_is_the_third_input_and_second_output_of_ask(demo: gr.Blocks) -> None:
+    fn = event(demo, "ask")
+    state_id = component(demo, gr.BrowserState)._id
+    assert fn.inputs[2]._id == state_id
+    assert fn.outputs[1]._id == state_id
 
 
 def test_chatbot_has_its_label_and_height(demo: gr.Blocks) -> None:
@@ -187,6 +212,47 @@ async def test_load_for_ui_shows_a_warning_and_changes_nothing(backend: Any, tmp
     backend.upload_dataset.assert_not_called()
 
 
+@pytest.mark.parametrize("dataset_id", [None, ""])
+async def test_restore_for_ui_without_a_saved_id_changes_nothing_and_asks_nothing(
+    backend: Any, dataset_id: str | None
+) -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        values = await restore_for_ui(dataset_id, backend)
+
+    assert values == no_change(6)
+    backend.get_dataset.assert_not_called()
+
+
+async def test_restore_for_ui_success_equals_a_load_of_the_same_dataset(backend: Any, csv_file: Path) -> None:
+    info = DatasetInfoFactory.build(dataset_id="ds7")
+    backend.get_dataset.return_value = info
+    backend.upload_dataset.return_value = info
+
+    values = await restore_for_ui("ds7", backend)
+
+    assert values == await load_for_ui(str(csv_file), backend, UI_MAX_BYTES)
+    backend.get_dataset.assert_awaited_once_with("ds7")
+
+
+async def test_restore_for_ui_expired_dataset_warns_and_forgets_the_id(backend: Any) -> None:
+    backend.get_dataset.side_effect = DatasetExpiredError(texts.MSG_DATASET_EXPIRED)
+
+    with pytest.warns(UserWarning, match=re.escape(texts.MSG_DATASET_EXPIRED)):
+        values = await restore_for_ui("ds1", backend)
+
+    assert values == reset_dataset()
+
+
+async def test_restore_for_ui_other_failure_warns_and_forgets_the_id(backend: Any) -> None:
+    backend.get_dataset.side_effect = RequestFailedError(texts.MSG_GENERIC)
+
+    with pytest.warns(UserWarning, match=re.escape(texts.MSG_GENERIC)):
+        values = await restore_for_ui("ds1", backend)
+
+    assert values == reset_dataset()
+
+
 async def test_ask_for_ui_success_clears_the_question_and_appends_to_the_chat(backend: Any, charts_dir: Path) -> None:
     answer = AnswerFactory.build(steps=[], charts=[])
     backend.ask.return_value = answer
@@ -265,7 +331,9 @@ def test_reset_dataset_forgets_the_dataset_and_hides_its_info() -> None:
     )
 
 
-@pytest.mark.parametrize("api_name", ["load_dataset", "load_sample", "reset_dataset", "ask", "clear_chat"])
+@pytest.mark.parametrize(
+    "api_name", ["load_dataset", "load_sample", "reset_dataset", "restore_dataset", "ask", "clear_chat"]
+)
 def test_the_public_events_exist(demo: gr.Blocks, api_name: str) -> None:
     assert event(demo, api_name)
 
@@ -298,6 +366,20 @@ def test_clearing_the_file_field_resets_the_dataset(demo: gr.Blocks) -> None:
     assert [t[1] for t in fn.targets] == ["clear"]
     assert fn.fn is not None
     assert fn.fn() == reset_dataset()
+
+
+async def test_the_restore_event_runs_on_page_load_and_brings_the_dataset_back(demo: gr.Blocks, backend: Any) -> None:
+    fn = event(demo, "restore_dataset")
+
+    values = await fn.fn("ds1")  # type: ignore[misc]
+
+    assert [t[1] for t in fn.targets] == ["load"]
+    assert fn.show_progress == "hidden"
+    assert fn.concurrency_limit is None
+    assert [b._id for b in fn.inputs] == [component(demo, gr.BrowserState)._id]
+    assert [b._id for b in fn.outputs] == [b._id for b in event(demo, "load_dataset").outputs]
+    assert values[0] == backend.get_dataset.return_value.dataset_id
+    backend.get_dataset.assert_awaited_once_with("ds1")
 
 
 def test_the_clear_button_clears_the_chat(demo: gr.Blocks) -> None:

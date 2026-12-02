@@ -43,6 +43,22 @@ async def test_upload_of_the_sample_returns_rows_and_column_kinds(backend_client
     assert {c.name: c.kind for c in info.columns} == SAMPLE_KINDS
 
 
+async def test_a_stored_dataset_can_be_read_again_with_the_same_summary(backend_client: BackendClient) -> None:
+    uploaded = await backend_client.upload_dataset(SAMPLE_CSV.name, SAMPLE_CSV.read_bytes())
+
+    restored = await backend_client.get_dataset(uploaded.dataset_id)
+
+    assert restored.dataset_id == uploaded.dataset_id
+    assert restored.rows == 200
+    assert {c.name: c.kind for c in restored.columns} == SAMPLE_KINDS
+    assert restored.preview == uploaded.preview
+
+
+async def test_reading_an_unknown_dataset_means_the_session_expired(backend_client: BackendClient) -> None:
+    with pytest.raises(DatasetExpiredError):
+        await backend_client.get_dataset("unknown-id")
+
+
 async def test_ask_returns_the_steps_the_chart_and_the_answer(
     backend_client: BackendClient, fake_groq: FakeGroq
 ) -> None:

@@ -40,3 +40,13 @@ def test_an_upload_through_the_combined_app_works(combined_app_client: TestClien
 
     assert response.status_code == 200
     assert response.json()["rows"] == 200
+
+
+def test_a_stored_dataset_can_be_read_again_through_the_combined_app(combined_app_client: TestClient) -> None:
+    files = {"file": (SAMPLE_CSV.name, SAMPLE_CSV.read_bytes(), "text/csv")}
+    uploaded = combined_app_client.post("/api/v1/datasets", files=files)
+
+    response = combined_app_client.get(f"/api/v1/datasets/{uploaded.json()['dataset_id']}")
+
+    assert response.status_code == 200
+    assert response.json() == uploaded.json()

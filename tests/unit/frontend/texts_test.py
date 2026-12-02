@@ -19,6 +19,13 @@ ERROR_CODES = {
 }
 
 
+def test_description_says_a_reload_keeps_the_dataset() -> None:
+    assert texts.DESCRIPTION.endswith(
+        "Reloading the page brings your dataset back while the server still holds it, but starts a new chat."
+    )
+    assert "clears the dataset" not in texts.DESCRIPTION
+
+
 @pytest.mark.parametrize(
     ("max_bytes", "expected"),
     [(5_000_000, "CSV file (up to 5 MB)"), (1_500_000, "CSV file (up to 1.5 MB)")],

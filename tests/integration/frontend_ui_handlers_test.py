@@ -10,7 +10,7 @@ import pytest
 
 from llm_data_analyst.frontend import texts
 from llm_data_analyst.frontend.assets import SAMPLE_CSV
-from llm_data_analyst.frontend.ui import ask_for_ui, build_ui, load_for_ui, no_change
+from llm_data_analyst.frontend.ui import ask_for_ui, build_ui, load_for_ui, no_change, reset_dataset, restore_for_ui
 from tests.integration.conftest import API_KEY, ClientMaker
 from tests.shared.factories.api import AnswerResponseFactory, DatasetResponseFactory, ErrorResponseFactory
 from tests.shared.factories.config import FrontendSettingsFactory
@@ -28,6 +28,26 @@ async def test_load_for_ui_returns_the_page_values_for_the_sample(make_client: C
     assert (dataset_id, conversation, chat, chatbot) == ("ds7", [], [], [])
     assert "200 rows" in summary["value"]
     assert table["value"]["headers"] == [c["name"] for c in body["columns"]]
+
+
+async def test_restore_for_ui_returns_the_page_values_for_a_stored_dataset(make_client: ClientMaker) -> None:
+    body = DatasetResponseFactory.build(dataset_id="ds7", rows=200)
+    client = make_client(lambda request: httpx.Response(200, json=body))
+
+    dataset_id, _, _, _, summary, _ = await restore_for_ui("ds7", client)
+
+    assert dataset_id == "ds7"
+    assert "200 rows" in summary["value"]
+
+
+async def test_restore_for_ui_of_an_expired_dataset_warns_and_resets(make_client: ClientMaker) -> None:
+    body = ErrorResponseFactory.build(code="dataset_not_found")
+    client = make_client(lambda request: httpx.Response(404, json=body))
+
+    with pytest.warns(UserWarning, match=re.escape(texts.MSG_DATASET_EXPIRED)):
+        values = await restore_for_ui("ds1", client)
+
+    assert values == reset_dataset()
 
 
 async def test_ask_for_ui_returns_the_new_chat_and_clears_the_question(
@@ -85,6 +105,8 @@ async def test_the_page_callbacks_reach_the_backend_through_the_real_handlers(
     make_client: ClientMaker, tmp_path: Path
 ) -> None:
     def backend(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json=DatasetResponseFactory.build(dataset_id="ds9"))
         if request.url.path.endswith("/messages"):
             return httpx.Response(200, json=AnswerResponseFactory.build(answer="Done."))
         return httpx.Response(200, json=DatasetResponseFactory.build(dataset_id="ds9"))
@@ -93,7 +115,8 @@ async def test_the_page_callbacks_reach_the_backend_through_the_real_handlers(
 
     sample = await _callback(demo, "load_sample")()
     uploaded = await _callback(demo, "load_dataset")(str(SAMPLE_CSV))
+    restored = await _callback(demo, "restore_dataset")("ds9")
     asked = await _callback(demo, "ask")(QUESTION, API_KEY, "ds9", [], [])
 
-    assert sample[0] == uploaded[0] == "ds9"
+    assert sample[0] == uploaded[0] == restored[0] == "ds9"
     assert asked[2][-1] == {"role": "assistant", "content": "Done."}

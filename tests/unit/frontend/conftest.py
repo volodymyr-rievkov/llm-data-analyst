@@ -58,6 +58,7 @@ def backend(mocker: MockerFixture) -> Any:
     """An autospec BackendClient whose methods return factory-built models."""
     mock = mocker.create_autospec(BackendClient, instance=True)
     mock.upload_dataset.return_value = DatasetInfoFactory.build()
+    mock.get_dataset.return_value = DatasetInfoFactory.build()
     mock.ask.return_value = AnswerFactory.build()
     return mock
 
