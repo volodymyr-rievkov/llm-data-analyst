@@ -1,16 +1,22 @@
 import json
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
+import httpx
 import pytest
+from fastapi.testclient import TestClient
 from pytest_httpserver import HTTPServer
 from werkzeug import Request, Response
 
+from llm_data_analyst.backend.api.app import create_api
+from llm_data_analyst.backend.api.deps import get_settings
 from llm_data_analyst.backend.data.loader import load_csv
 from llm_data_analyst.backend.data.store import DatasetStore
 from llm_data_analyst.backend.domain.models import ToolContext
+from llm_data_analyst.frontend.client import BackendClient
+from llm_data_analyst.main import create_app
 from tests.shared.factories.config import SettingsFactory
 from tests.shared.factories.frames import CsvFactory
 
@@ -100,3 +106,64 @@ def slow_reply() -> Iterator[Callable[[Request], Response]]:
 
     yield handler
     release.set()
+
+
+API_KEY = "gsk_frontend_integration_secret"
+BASE_URL = "http://backend.test"
+REQUEST_TIMEOUT_S = 5
+
+type ClientMaker = Callable[[Callable[[httpx.Request], httpx.Response]], BackendClient]
+
+
+@pytest.fixture
+async def backend_client(fake_groq: FakeGroq) -> AsyncIterator[BackendClient]:
+    """The real frontend client over the real backend app (lifespan entered), Groq faked."""
+    settings = SettingsFactory.build(groq_base_url=fake_groq.base_url)
+    app = create_api()
+    app.dependency_overrides[get_settings] = lambda: settings
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as http:
+        yield BackendClient(BASE_URL, REQUEST_TIMEOUT_S, http)
+
+
+@pytest.fixture
+async def make_client() -> AsyncIterator[ClientMaker]:
+    """Builds a real client over an in-memory backend stub (a request handler); closes them afterwards."""
+    opened: list[httpx.AsyncClient] = []
+
+    def make(handler: Callable[[httpx.Request], httpx.Response]) -> BackendClient:
+        http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        opened.append(http)
+        return BackendClient(BASE_URL, REQUEST_TIMEOUT_S, http)
+
+    yield make
+    for http in opened:
+        await http.aclose()
+
+
+def record_and_reply(
+    received_requests: list[httpx.Request], response: httpx.Response
+) -> Callable[[httpx.Request], httpx.Response]:
+    """A backend stub handler that records each request and answers with `response`."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        received_requests.append(request)
+        return response
+
+    return handle
+
+
+@pytest.fixture
+def received_requests() -> list[httpx.Request]:
+    return []
+
+
+@pytest.fixture
+def silent_backend_client(make_client: ClientMaker, received_requests: list[httpx.Request]) -> BackendClient:
+    """A real client whose backend records requests; the pre-check tests assert it saw none."""
+    return make_client(record_and_reply(received_requests, httpx.Response(200, json={})))
+
+
+@pytest.fixture
+def combined_app_client() -> Iterator[TestClient]:
+    with TestClient(create_app()) as test_client:  # `with` runs the lifespans
+        yield test_client

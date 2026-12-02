@@ -42,7 +42,12 @@ server never stores or logs it. Settings (model, timeouts, step and history limi
 `.env.example`. After the answer, one extra model call returns it in the language of the question; switch it off with
 `ANALYST_ANSWER_LANGUAGE_CHECK=false`. The design is in `specs/agent-api/SPEC.md` and `specs/answer-quality/SPEC.md`.
 
-Run the API locally:
+Run the web page and the API together (open http://127.0.0.1:8000):
+```
+uv run uvicorn llm_data_analyst.main:app --port 8000
+```
+
+Run only the API:
 ```
 uv run uvicorn llm_data_analyst.backend.api.app:create_api --factory
 ```
@@ -61,6 +66,15 @@ curl -X POST http://127.0.0.1:8000/api/v1/datasets/<dataset_id>/messages   -H "X
 
 When Groq's rate limit is hit and the wait is too long to retry, the API answers `429 rate_limited` with a `Retry-After`
 header (whole seconds) when Groq told us the wait. A short wait is retried once inside the request.
+
+## Web page
+A Gradio page (`src/llm_data_analyst/frontend/`) served by the same process as the API, at `/`. You paste your Groq key,
+upload a CSV (or click "Load sample data") and chat with the agent. The sample is a synthetic sales table of 200 rows
+with the columns `order_id`, `date`, `city`, `category`, `product`, `quantity`, `unit_price`, `discount`, `payment` and
+`returned`. The key field is a password field; the key is sent with each question and never stored. The chat shows each
+tool call collapsed, the answer, and every chart as an image with a download button (the file is named after the chart
+title). Reloading the page clears the dataset and the chat. Settings: `ANALYST_BACKEND_URL` (unset = call the API in the
+same process) and `ANALYST_REQUEST_TIMEOUT_S`, both in `.env.example`. The design is in `specs/frontend/SPEC.md`.
 
 ## Tests
 ```

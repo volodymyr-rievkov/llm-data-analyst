@@ -2,10 +2,11 @@
 
 from functools import lru_cache
 from typing import Literal, Self
-from urllib.parse import urlparse
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from llm_data_analyst.settings_utils import require_http_url
 
 
 class Settings(BaseSettings):
@@ -36,11 +37,7 @@ class Settings(BaseSettings):
     @field_validator("groq_base_url")
     @classmethod
     def _check_base_url(cls, value: str) -> str:
-        parsed = urlparse(value)
-        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-            msg = "must be an http(s) URL with a host"
-            raise ValueError(msg)
-        return value
+        return require_http_url(value)
 
     @model_validator(mode="after")
     def _check_timeout_order(self) -> Self:
