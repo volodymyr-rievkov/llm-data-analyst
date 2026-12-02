@@ -387,6 +387,130 @@ change) and the red step of each. The student's browser re-check passes.
 
 ---
 
+## Session S8: no share button, chart files named after their title (browser check after S7)
+**Requests (student, browser check 2026-12-02):**
+1. The chat (and the chart images in it) show a "share" button that answers "Must be on Spaces": it only works on Hugging
+   Face Spaces. Remove it.
+2. Every downloaded chart is `chart_1.png` (ids restart at 1 per question, and the backend limit `ANALYST_MAX_CHARTS` is
+   per question), so downloads collide in the browser. Name each file after the chart title plus a short unique part.
+
+**Decision:** the SPEC is already updated ("Verified Gradio facts" → Share buttons; "Page" item 5 and `CHAT_BUTTONS`;
+"Handlers" → Chart file names, `chart_file_stem`, `save_chart`; "Test cases" → handlers, ui; Acceptance 2). No backend
+change, no new setting.
+
+Requirement change: tests that assert the old `chart_<id>.png` name change in the same session (say so in the report):
+`tests/unit/frontend/handlers_test.py` (`test_save_chart_writes_a_png_named_after_the_id`, the ask-success test that
+expects `chart_3.png`) and `tests/integration/frontend_handlers_client_test.py` (expects `chart_3.png`). Keep their other
+assertions (a valid PNG, the folder per chart, the entry order). `tests/unit/frontend/ui_test.py` builds its own
+`chart_1.png` file for `render_chat`; that is test data, leave it.
+
+### Step 8.1: chart file names
+Files: `src/llm_data_analyst/frontend/handlers.py`; tests `tests/unit/frontend/handlers_test.py`,
+`tests/integration/frontend_handlers_client_test.py`.
+1. **Red.** Tests for `chart_file_stem` (every example of SPEC "Test cases" → handlers, one parametrized test, plus the
+   40-char cut with no trailing `_`). Change the `save_chart` name test to the new rule: the name is
+   `f"{chart_file_stem(title)}_{path.parent.name[:6]}.png"` for a factory chart with a known title. Change the
+   "same id" test so it also asserts the two file names differ. Change the two `chart_3.png` assertions to the stem of
+   the factory chart's title + `_` + the first 6 chars of the folder name (refer to the built object, not a literal).
+   Run: they fail on the missing `chart_file_stem` / the old name. Record it.
+2. **Green.** SPEC "Chart file names" exactly (constants, `chart_file_stem`, `save_chart`). Update the `save_chart` comment
+   if it no longer fits (≤ 3 lines, no volatile values).
+3. README "Web page" section: replace `` (`chart_<id>.png`) `` with a short note that the file is named after the chart
+   title. Nothing else in the README.
+Commit: `fix(frontend): name chart downloads after the chart title`.
+
+### Step 8.2: no share button
+Files: `src/llm_data_analyst/frontend/ui.py`; tests `tests/unit/frontend/ui_test.py`.
+1. **Red.** In the existing chatbot test (`test_chatbot_has_its_label_and_height`, or a new test next to it), assert the
+   chatbot's `buttons == CHAT_BUTTONS` and that `"share"` is not in it. Run: fails (Gradio's default includes "share").
+2. **Green.** `CHAT_BUTTONS` and `buttons=CHAT_BUTTONS` on the `gr.Chatbot`, as in the SPEC. Do not change the
+   `gr.Image` buttons in `render_chat` (already `["download", "fullscreen"]`).
+3. Gates and coverage: unit 100%, integration ≥ 95%.
+Commit: `fix(frontend): hide the share button of the chat`.
+
+### Step 8.3: browser re-check (student)
+`uv run uvicorn llm_data_analyst.main:app --port 8000`, Ctrl+F5. No "share" button on the chat nor on a chart image
+(copy buttons stay). Ask two questions that each make a chart: the downloads are named after the chart titles with
+different suffixes; a Ukrainian chart title gives a Cyrillic file name. If a chart image still shows "share", stop and
+report (do not guess another fix).
+
+### S8 done when
+All three gates green; unit coverage 100%, integration ≥ 95%; 2 commits; the report lists the changed tests (requirement
+change) and each red step. The student's browser re-check passes.
+
+---
+
+## Session S9: hide Gradio's own Share (chart messages) and Clear (chat) buttons (browser check after S8)
+**Findings (student, browser check 2026-12-02):**
+1. A chart message in the chat still shows "share". Cause (checked in the Gradio bundle): the chatbot hard-codes a share
+   button on every message that holds a component; no option turns it off (`buttons` on the chatbot or the image does not).
+2. The chat shows its own "Clear" (trash) button, besides the page's "Clear chat". It is always drawn (no option) and
+   clears only what the chatbot shows, not `conversation_state`/`chat_state`, so the next question would bring the old chat
+   back. The student wants it gone.
+
+**Decision:** the SPEC is already updated ("Verified Gradio facts" → Chat message buttons; "Page" item 5; "UI" constants
+`CHAT_ELEM_ID`, `HIDDEN_CHAT_BUTTONS`, `PAGE_CSS`; "`main.py`" mount with `css=PAGE_CSS`; "Test cases" → ui, main,
+integration; Acceptance 2). Hide both with CSS scoped to the chatbot's `elem_id`. Keep `CHAT_BUTTONS` from S8 (it removes
+the toolbar share) and the `gr.Image` buttons in `render_chat` as they are.
+
+### Step 9.1: the CSS and where it is used
+Files: `src/llm_data_analyst/frontend/ui.py`, `src/llm_data_analyst/main.py`; tests `tests/unit/frontend/ui_test.py`,
+`tests/unit/main_test.py`, `tests/integration/main_app_test.py`.
+1. **Red.**
+   - `ui_test.py`: the chatbot has `elem_id == CHAT_ELEM_ID`; `PAGE_CSS` equals the literal in SPEC "Test cases" → ui.
+     Put the `elem_id` assertion next to the S8 share test (extend `test_chatbot_has_no_share_button` or add one beside it).
+   - `main_test.py`: `create_app` mounts with `css=PAGE_CSS`. Do not patch `mount_gradio_app`; assert on the mounted
+     Blocks: the `main_build_ui` fixture returns a `gr.Blocks`, and after `create_app()` its `.css == PAGE_CSS`. Reuse the
+     existing fixtures.
+   - `main_app_test.py`: `GET /config` returns JSON whose `"css"` equals `PAGE_CSS`. Use the existing
+     `combined_app_client` fixture.
+   - Run: they fail on the missing names / `css` being `""`. Record it.
+2. **Green.** Constants and `elem_id` in `ui.py` exactly as in the SPEC; `css=PAGE_CSS` in `main.py` (import it from
+   `llm_data_analyst.frontend.ui`). If mypy rejects a type, annotate (as S8 did for `CHAT_BUTTONS`); keep the values exact.
+3. README "Web page" section: rewrap the paragraph that S8 changed so no line is over 120 characters. Words unchanged.
+4. Gates and coverage: unit 100%, integration ≥ 95%.
+Commit: `fix(frontend): hide the chat's own share and clear buttons`.
+Never run `ruff format` on the whole repo by hand (it rewrites the code blocks in `specs/*.md`); use the pre-commit hook or
+format only the Python files you changed. No file under `specs/` or `plans/` may be in the commit.
+
+### Step 9.2: browser re-check (student)
+`uv run uvicorn llm_data_analyst.main:app --port 8000`, Ctrl+F5. A chart message shows download (and fullscreen on the
+image) but no share; the chat has no trash/Clear button; copy buttons stay; "Clear chat" still works. If a hidden button
+still shows, check its tooltip text (that is its `aria-label`) and report it; do not guess another fix.
+
+### S9 done when
+All three gates green; unit coverage 100%, integration ≥ 95%; 1 commit; the report lists the new and changed tests and the
+red step. The student's browser re-check passes.
+
+---
+
+## Session S10: remove the stray divider right of the chart download button (browser check after S9)
+**Finding (student, 2026-12-02):** a thin "|" sits right of the download button of a chart message. Cause (Gradio CSS):
+the bar draws a divider after every button that is not `:last-child`; the Share button hidden in S9 is still the last
+child, so the download link keeps its divider.
+**Decision:** the SPEC is already updated ("Verified Gradio facts" → Download divider; "UI" → `DOWNLOAD_DIVIDER` and the
+new `PAGE_CSS`; "Test cases" → ui). One more selector in the same CSS rule; nothing else changes.
+
+### Step 10.1
+Files: `src/llm_data_analyst/frontend/ui.py`; tests `tests/unit/frontend/ui_test.py`.
+1. **Red.** Change the literal in `test_page_css_hides_the_chats_own_share_and_clear_buttons` to the new SPEC literal (a
+   requirement change; say so) and rename the test to also say "download divider". Run it: it fails because `PAGE_CSS`
+   lacks the divider selector. The `main_test.py` and `main_app_test.py` tests compare with `PAGE_CSS` itself, so they need
+   no change; run them too.
+2. **Green.** `DOWNLOAD_DIVIDER` and `PAGE_CSS` exactly as in the SPEC.
+3. Gates and coverage: unit 100%, integration ≥ 95%.
+Commit: `fix(frontend): hide the divider next to the chart download button`.
+Never run `ruff format` on the whole repo; stage files by name; nothing under `specs/` or `plans/` in the commit.
+
+### Step 10.2: browser re-check (student)
+Ctrl+F5 on the running page: no "|" right of a chart's download button; the download still works; Share and Clear stay
+hidden.
+
+### S10 done when
+All three gates green; unit 100%, integration ≥ 95%; 1 commit; the report names the changed test and its red step.
+
+---
+
 ## Sessions (how this plan is run)
 Four fresh Sonnet sessions, in order, in the repo folder, on branch `frontend`. Between sessions the student has the work
 reviewed (Opus) and says "next". Each session reads "Read first", does only its steps, keeps all gates green, commits per
@@ -400,6 +524,9 @@ step and ends with the report below. Do not open a PR, do not push.
 | S4 integration + docs | 4.1–4.2 | four integration test files, README, coverage |
 | S6 bug fix | 6.1–6.2 | Send unlocks after a failed question (`.failure` unlock next to `.then`) |
 | S7 bug fixes | 7.1–7.3 | warning toasts instead of error boxes; English-only page (ASGI middleware) |
+| S8 small fixes | 8.1–8.3 | chart files named after their title; no share button |
+| S9 small fix | 9.1–9.2 | CSS hides Gradio's own Share (chart messages) and Clear (chat) buttons |
+| S10 nit | 10.1–10.2 | CSS hides the stray divider right of the chart download button |
 
 **Starting prompt (paste into each session; replace N and the steps):**
 > You are implementing session SN of `plans/frontend/PLAN.md` (steps: …) in this repo, on branch `frontend`. Check that

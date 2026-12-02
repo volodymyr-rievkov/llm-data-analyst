@@ -1,7 +1,7 @@
 """Gradio page. Callbacks stay thin: the logic lives in `handlers`. See specs/frontend/SPEC.md."""
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import gradio as gr
 
@@ -14,6 +14,14 @@ from llm_data_analyst.frontend.handlers import ChatEntry, ask_question, load_dat
 from llm_data_analyst.frontend.models import Message
 
 CHAT_HEIGHT = 520
+CHAT_BUTTONS: list[Literal["share", "copy", "copy_all"] | gr.Button] = ["copy", "copy_all"]
+CHAT_ELEM_ID = "chat"
+HIDDEN_CHAT_BUTTONS = ("Share", "Clear")  # aria-labels of Gradio's own chat buttons we hide (see SPEC)
+DOWNLOAD_DIVIDER = f"#{CHAT_ELEM_ID} a.download-link::after"  # the divider Gradio draws right of the download link
+PAGE_CSS = (
+    ", ".join([*(f"#{CHAT_ELEM_ID} button[aria-label='{label}']" for label in HIDDEN_CHAT_BUTTONS), DOWNLOAD_DIVIDER])
+    + " { display: none !important; }"
+)
 DELETE_CACHE = (3600, 3600)  # Gradio cache cleanup: every hour, files older than an hour
 
 
@@ -104,7 +112,7 @@ def build_ui(client: BackendClient, settings: FrontendSettings, charts_dir: Path
             sample_button = gr.Button(texts.SAMPLE_BUTTON)
         summary_md = gr.Markdown(visible=False)
         preview_df = gr.Dataframe(label=texts.PREVIEW_LABEL, interactive=False, visible=False)
-        chatbot = gr.Chatbot(label=texts.CHAT_LABEL, height=CHAT_HEIGHT)
+        chatbot = gr.Chatbot(label=texts.CHAT_LABEL, height=CHAT_HEIGHT, buttons=CHAT_BUTTONS, elem_id=CHAT_ELEM_ID)
         question_box = gr.Textbox(label=texts.QUESTION_LABEL, placeholder=texts.QUESTION_PLACEHOLDER)
         with gr.Row():
             send_button = gr.Button(texts.SEND_BUTTON, variant="primary")

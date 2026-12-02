@@ -14,7 +14,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from llm_data_analyst.backend.api.app import create_api
 from llm_data_analyst.frontend.client import BackendClient
 from llm_data_analyst.frontend.config import charts_dir, get_frontend_settings
-from llm_data_analyst.frontend.ui import build_ui
+from llm_data_analyst.frontend.ui import PAGE_CSS, build_ui
 
 # Placeholder host for in-process calls; the ASGI transport ignores it.
 IN_PROCESS_BACKEND_URL = "http://in-process"
@@ -109,7 +109,7 @@ def create_app() -> FastAPI:
     _close_on_shutdown(api, http)
     client = BackendClient(backend_url, settings.request_timeout_s, http)
     api.add_middleware(EnglishPageMiddleware)
-    mounted: FastAPI = gr.mount_gradio_app(api, build_ui(client, settings, charts_dir()), path="/")
+    mounted: FastAPI = gr.mount_gradio_app(api, build_ui(client, settings, charts_dir()), path="/", css=PAGE_CSS)
     return mounted
 
 

@@ -11,8 +11,11 @@ from llm_data_analyst.frontend.assets import SAMPLE_CSV
 from llm_data_analyst.frontend.errors import DatasetExpiredError, RequestFailedError
 from llm_data_analyst.frontend.handlers import ChatEntry
 from llm_data_analyst.frontend.ui import (
+    CHAT_BUTTONS,
+    CHAT_ELEM_ID,
     CHAT_HEIGHT,
     DELETE_CACHE,
+    PAGE_CSS,
     ask_for_ui,
     build_ui,
     clear_chat,
@@ -95,6 +98,21 @@ def test_dataset_info_is_hidden_at_the_start(demo: gr.Blocks) -> None:
 def test_chatbot_has_its_label_and_height(demo: gr.Blocks) -> None:
     chat = component(demo, gr.Chatbot, label=texts.CHAT_LABEL)
     assert chat.height == CHAT_HEIGHT
+
+
+def test_chatbot_has_no_share_button(demo: gr.Blocks) -> None:
+    chat = component(demo, gr.Chatbot, label=texts.CHAT_LABEL)
+    assert chat.buttons == CHAT_BUTTONS
+    assert "share" not in CHAT_BUTTONS
+    assert "share" not in chat.buttons
+    assert chat.elem_id == CHAT_ELEM_ID
+
+
+def test_page_css_hides_the_chats_own_share_and_clear_buttons_and_the_download_divider() -> None:
+    assert PAGE_CSS == (
+        "#chat button[aria-label='Share'], #chat button[aria-label='Clear'], #chat a.download-link::after "
+        "{ display: none !important; }"
+    )
 
 
 def test_question_box_and_buttons_exist(demo: gr.Blocks) -> None:

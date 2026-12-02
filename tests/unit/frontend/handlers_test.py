@@ -8,9 +8,13 @@ from llm_data_analyst.frontend import texts
 from llm_data_analyst.frontend.errors import DatasetExpiredError, InvalidInputError, RequestFailedError
 from llm_data_analyst.frontend.handlers import (
     ARGS_MAX_CHARS,
+    CHART_NAME_FALLBACK,
+    CHART_NAME_MAX_CHARS,
+    CHART_SUFFIX_CHARS,
     ELLIPSIS,
     ChatEntry,
     ask_question,
+    chart_file_stem,
     format_tool_body,
     format_tool_title,
     load_dataset,
@@ -223,7 +227,10 @@ async def test_ask_returns_the_entries_in_order(backend: Any, charts_dir: Path) 
     assert image.text == "By city"
     assert image.title is None
     assert image.image_path is not None
-    assert Path(image.image_path).name == "chart_3.png"
+    assert (
+        Path(image.image_path).name
+        == f"{chart_file_stem(chart.title)}_{Path(image.image_path).parent.name[:CHART_SUFFIX_CHARS]}.png"
+    )
     assert read(image.image_path) == TINY_PNG
     assert len(result.entries) == 5
 
@@ -299,10 +306,11 @@ def test_tool_body_keeps_args_of_exactly_the_limit() -> None:
     assert ELLIPSIS not in format_tool_body(step)
 
 
-def test_save_chart_writes_a_png_named_after_the_id(charts_dir: Path) -> None:
-    path = save_chart(ChartImageFactory.build(id=7), charts_dir)
+def test_save_chart_writes_a_png_named_after_the_title(charts_dir: Path) -> None:
+    chart = ChartImageFactory.build(id=7)
+    path = save_chart(chart, charts_dir)
 
-    assert path.name == "chart_7.png"
+    assert path.name == f"{chart_file_stem(chart.title)}_{path.parent.name[:CHART_SUFFIX_CHARS]}.png"
     assert path.parent.parent == charts_dir
     assert png_size(path.read_bytes()) == (1, 1)
 
@@ -312,5 +320,30 @@ def test_save_chart_uses_a_new_folder_for_the_same_id(charts_dir: Path) -> None:
     second = save_chart(ChartImageFactory.build(id=1), charts_dir)
 
     assert first.parent != second.parent
+    assert first.name != second.name
     assert first.exists()
     assert second.exists()
+
+
+@pytest.mark.parametrize(
+    ("title", "stem"),
+    [
+        ("Orders per city", "orders_per_city"),
+        ("Кількість по містах (2025)", "кількість_по_містах_2025"),
+        ("📊 Sales!!", "sales"),
+        ("", CHART_NAME_FALLBACK),
+        ("   ", CHART_NAME_FALLBACK),
+        ("!!! 📊 ???", CHART_NAME_FALLBACK),
+    ],
+)
+def test_chart_file_stem(title: str, stem: str) -> None:
+    assert chart_file_stem(title) == stem
+
+
+def test_chart_file_stem_is_cut_without_a_trailing_separator() -> None:
+    title = "a" * (CHART_NAME_MAX_CHARS - 1) + " bbb"
+
+    stem = chart_file_stem(title)
+
+    assert stem == "a" * (CHART_NAME_MAX_CHARS - 1)
+    assert len(stem) <= CHART_NAME_MAX_CHARS

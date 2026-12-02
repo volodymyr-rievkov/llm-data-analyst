@@ -13,6 +13,7 @@ from pytest_mock import MockerFixture
 
 from llm_data_analyst import main
 from llm_data_analyst.frontend.config import FrontendSettings
+from llm_data_analyst.frontend.ui import PAGE_CSS
 
 
 def http_client_of(backend_client: MagicMock) -> httpx.AsyncClient:
@@ -27,8 +28,15 @@ def test_create_app_serves_the_api_and_mounts_the_ui_at_the_root(mocker: MockerF
 
     app = main.create_app()
 
-    mount.assert_called_once_with(main_api, main.build_ui.return_value, path="/")  # type: ignore[attr-defined]
+    mount.assert_called_once_with(main_api, main.build_ui.return_value, path="/", css=PAGE_CSS)  # type: ignore[attr-defined]
     assert {"/api/health", "/api/v1/datasets"} <= set(app.openapi()["paths"])
+
+
+@pytest.mark.usefixtures("main_charts_dir", "main_settings", "main_api")
+def test_create_app_gives_the_page_its_css(main_build_ui: MagicMock) -> None:
+    main.create_app()
+
+    assert main_build_ui.return_value.css == PAGE_CSS
 
 
 @pytest.mark.usefixtures("main_api")

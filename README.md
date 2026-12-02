@@ -69,12 +69,12 @@ header (whole seconds) when Groq told us the wait. A short wait is retried once 
 
 ## Web page
 A Gradio page (`src/llm_data_analyst/frontend/`) served by the same process as the API, at `/`. You paste your Groq key,
-upload a CSV (or click "Load sample data") and chat with the agent. The sample is a synthetic sales table of 200 rows with
-the columns `order_id`, `date`, `city`, `category`, `product`, `quantity`, `unit_price`, `discount`, `payment` and
+upload a CSV (or click "Load sample data") and chat with the agent. The sample is a synthetic sales table of 200 rows
+with the columns `order_id`, `date`, `city`, `category`, `product`, `quantity`, `unit_price`, `discount`, `payment` and
 `returned`. The key field is a password field; the key is sent with each question and never stored. The chat shows each
-tool call collapsed, the answer, and every chart as an image with a download button (`chart_<id>.png`). Reloading the
-page clears the dataset and the chat. Settings: `ANALYST_BACKEND_URL` (unset = call the API in the same process) and
-`ANALYST_REQUEST_TIMEOUT_S`, both in `.env.example`. The design is in `specs/frontend/SPEC.md`.
+tool call collapsed, the answer, and every chart as an image with a download button (the file is named after the chart
+title). Reloading the page clears the dataset and the chat. Settings: `ANALYST_BACKEND_URL` (unset = call the API in the
+same process) and `ANALYST_REQUEST_TIMEOUT_S`, both in `.env.example`. The design is in `specs/frontend/SPEC.md`.
 
 ## Tests
 ```

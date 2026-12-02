@@ -9,7 +9,7 @@ from llm_data_analyst.frontend import texts
 from llm_data_analyst.frontend.assets import SAMPLE_CSV
 from llm_data_analyst.frontend.client import BackendClient
 from llm_data_analyst.frontend.errors import InvalidInputError, RequestFailedError
-from llm_data_analyst.frontend.handlers import ask_question, load_dataset
+from llm_data_analyst.frontend.handlers import CHART_SUFFIX_CHARS, ask_question, chart_file_stem, load_dataset
 from tests.integration.conftest import API_KEY, ClientMaker, record_and_reply
 from tests.shared.factories.api import AnswerResponseFactory, DatasetResponseFactory, ErrorResponseFactory
 from tests.shared.png import png_size
@@ -39,7 +39,8 @@ async def test_load_dataset_sends_the_sample_and_returns_the_summary(
 async def test_ask_question_writes_the_chart_file_and_sends_the_trimmed_key(
     make_client: ClientMaker, received_requests: list[httpx.Request], tmp_path: Path
 ) -> None:
-    body = AnswerResponseFactory.build(answer="Done.", charts=[AnswerResponseFactory.chart(id=3)])
+    chart = AnswerResponseFactory.chart(id=3)
+    body = AnswerResponseFactory.build(answer="Done.", charts=[chart])
     client = make_client(record_and_reply(received_requests, httpx.Response(200, json=body)))
 
     result = await ask_question(f" {QUESTION} ", f" {API_KEY}\n", "ds1", [], client, tmp_path)
@@ -48,7 +49,8 @@ async def test_ask_question_writes_the_chart_file_and_sends_the_trimmed_key(
     assert request.headers["X-Groq-Api-Key"] == API_KEY
     (chart_entry,) = [e for e in result.entries if e.image_path]
     assert chart_entry.image_path is not None
-    assert Path(chart_entry.image_path).name == "chart_3.png"
+    saved = Path(chart_entry.image_path)
+    assert saved.name == f"{chart_file_stem(chart['title'])}_{saved.parent.name[:CHART_SUFFIX_CHARS]}.png"
     assert png_size(_read(chart_entry.image_path)) == (1, 1)
 
 

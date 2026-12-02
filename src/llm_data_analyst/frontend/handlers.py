@@ -1,6 +1,7 @@
 """UI-agnostic use cases: upload a dataset and ask a question. Raise `FrontendError`s."""
 
 import json
+import re
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,6 +14,9 @@ from llm_data_analyst.frontend.models import Answer, ChartImage, DatasetInfo, Me
 
 ARGS_MAX_CHARS = 500
 ELLIPSIS = "…"
+CHART_NAME_FALLBACK = "chart"
+CHART_NAME_MAX_CHARS = 40
+CHART_SUFFIX_CHARS = 6
 
 
 @dataclass(frozen=True)
@@ -114,9 +118,17 @@ def format_tool_body(step: ToolStep) -> str:
     return texts.TOOL_BODY.format(args=args, summary=step.summary)
 
 
+def chart_file_stem(title: str) -> str:
+    """Lower-case words of the title joined by "_", cut to CHART_NAME_MAX_CHARS; CHART_NAME_FALLBACK if none."""
+    words = re.findall(r"\w+", title.lower())
+    stem = "_".join(words)[:CHART_NAME_MAX_CHARS].strip("_")
+    return stem or CHART_NAME_FALLBACK
+
+
 def save_chart(chart: ChartImage, charts_dir: Path) -> Path:
-    folder = charts_dir / uuid.uuid4().hex  # a new folder per chart: ids restart at 1 on every question
+    """Saves the PNG in its own folder; the file is named after the title plus a short unique part."""
+    folder = charts_dir / uuid.uuid4().hex
     folder.mkdir(parents=True)
-    path = folder / f"chart_{chart.id}.png"
+    path = folder / f"{chart_file_stem(chart.title)}_{folder.name[:CHART_SUFFIX_CHARS]}.png"
     path.write_bytes(chart.png)
     return path

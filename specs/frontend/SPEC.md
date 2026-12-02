@@ -35,7 +35,24 @@ The frontend talks to the backend **only over HTTP** and **never imports** from 
   **closed** (`status: "done"`).
 - A chat message can hold a component: `gr.ChatMessage(content=gr.Image(value=<png path>, label=..., buttons=["download", "fullscreen"]))`.
   Building the `gr.Image` copies the file into Gradio's cache at once (folder named by content hash, **file name kept**,
-  so the download is `chart_<id>.png`). The copy survives deleting the original.
+  so the download has the name `save_chart` gave the file). The copy survives deleting the original.
+- **Share buttons (browser check, 2026-12-02):** `gr.Chatbot` shows `["share", "copy", "copy_all"]` by default; "share"
+  posts to Hugging Face Spaces discussions and only works there ("Must be on Spaces" elsewhere). The page never shows it.
+- **Chat message buttons (browser check after S8, 2026-12-02; checked in `templates/frontend/assets/Index-*.js` of the
+  chatbot):** a message holding a component (our chart image) gets its own button bar: download (shown when the
+  chatbot's `allow_file_downloads`, default `True`) and share, which 6.32.0 **hard-codes on** (`show_share_button: true`);
+  no option turns it off. Inside a message the image's own `buttons` are replaced by `["fullscreen"]`, so the visible
+  download is the message one. The chatbot toolbar always draws a "Clear" button (no option); it empties only the
+  chatbot's own value and fires `clear`, not our `conversation_state`/`chat_state`, so after it the next question would
+  bring the old chat back. Both buttons render as `<button class="icon-button" aria-label="<label>" title="<label>">`;
+  with the English page (see "UI language") the labels are exactly `Share` and `Clear`. So the page hides both with CSS
+  scoped to the chatbot's `elem_id`. `gr.mount_gradio_app(..., css=...)` sets `blocks.css`, which `GET /config` returns as
+  `"css"`.
+- **Download divider (browser check after S9, 2026-12-02; `templates/frontend/assets/src-*.css`):** the button bar draws a
+  1px divider as `a.download-link:not(:last-child)::after` (and the same for `button`). A button hidden with
+  `display: none` still counts for `:last-child`, so after hiding Share a stray "|" stays right of the download link.
+  `#chat a.download-link::after { display: none }` removes it (the id makes it win over Gradio's scoped rule). The download
+  link is `<a class="download-link" ...>`.
 - **Never read the chatbot value back as an input**: its preprocess re-opens images from the original paths and fails
   when they are gone. The page keeps its own chat state (plain data) and re-renders the chatbot from it.
 - `gr.File` events: `change`, `select`, `clear`, `upload`, `delete`, `download`. We use `upload` (user upload only) and
@@ -70,7 +87,9 @@ The frontend talks to the backend **only over HTTP** and **never imports** from 
    `gr.Button(texts.SAMPLE_BUTTON)`.
 4. Dataset info, hidden until a dataset is loaded: `gr.Markdown(visible=False)` (summary) and
    `gr.Dataframe(label=texts.PREVIEW_LABEL, interactive=False, visible=False)` (preview).
-5. `gr.Chatbot(label=texts.CHAT_LABEL, height=CHAT_HEIGHT)`.
+5. `gr.Chatbot(label=texts.CHAT_LABEL, height=CHAT_HEIGHT, buttons=CHAT_BUTTONS, elem_id=CHAT_ELEM_ID)` with
+   `CHAT_BUTTONS = ["copy", "copy_all"]` (no "share"; see "Verified Gradio facts" → Share buttons). `PAGE_CSS` hides the
+   chat's own "Share" (on chart messages) and "Clear" buttons; the page's "Clear chat" button is the only way to clear.
 6. Question box `gr.Textbox(label=texts.QUESTION_LABEL, placeholder=texts.QUESTION_PLACEHOLDER)`, then a row with
    `gr.Button(texts.SEND_BUTTON, variant="primary")` and `gr.Button(texts.CLEAR_BUTTON)`.
 7. `gr.Examples(examples=texts.EXAMPLE_QUESTIONS, inputs=question_box)`.
@@ -293,6 +312,7 @@ async def ask_question(
 ) -> AskResult: ...
 def format_tool_title(step: ToolStep) -> str: ...
 def format_tool_body(step: ToolStep) -> str: ...
+def chart_file_stem(title: str) -> str: ...
 def save_chart(chart: ChartImage, charts_dir: Path) -> Path: ...
 ```
 **`load_dataset`**, in this order, no request until all checks pass:
@@ -320,12 +340,36 @@ The **input lists are never modified**. Result:
 **`format_tool_title`**: `TOOL_ERROR_TITLE` if `step.is_error` else `TOOL_TITLE`, `.format(tool=step.tool)`.
 **`format_tool_body`**: `args = json.dumps(step.args, ensure_ascii=False, sort_keys=True)`; if `len(args) > ARGS_MAX_CHARS`
 → `args[:ARGS_MAX_CHARS] + ELLIPSIS`; return `TOOL_BODY.format(args=args, summary=step.summary)`.
-**`save_chart`**: folder `charts_dir / uuid.uuid4().hex` (created with `parents=True`), file `chart_<id>.png` with the
+**Chart file names** (so downloads from different questions never share a name; `handlers.py`):
+```python
+CHART_NAME_FALLBACK = "chart"
+CHART_NAME_MAX_CHARS = 40
+CHART_SUFFIX_CHARS = 6
+
+
+def chart_file_stem(title: str) -> str:
+    """Lower-case words of the title joined by "_", cut to CHART_NAME_MAX_CHARS; CHART_NAME_FALLBACK if none."""
+    words = re.findall(r"\w+", title.lower())
+    stem = "_".join(words)[:CHART_NAME_MAX_CHARS].strip("_")
+    return stem or CHART_NAME_FALLBACK
+```
+(`\w` is Unicode, so Cyrillic letters and digits are kept; punctuation, spaces and emoji become separators.)
+
+**`save_chart`**: folder `charts_dir / uuid.uuid4().hex` (created with `parents=True`), file
+`f"{chart_file_stem(chart.title)}_{folder.name[:CHART_SUFFIX_CHARS]}.png"` (e.g. `orders_per_city_3f2a9c.png`) with the
 PNG bytes; returns the file path. A new folder per chart, so ids that restart at 1 on every question never collide.
 
 ## UI (`frontend/ui.py`)
 ```python
 CHAT_HEIGHT = 520
+CHAT_BUTTONS = ["copy", "copy_all"]
+CHAT_ELEM_ID = "chat"
+HIDDEN_CHAT_BUTTONS = ("Share", "Clear")  # aria-labels of Gradio's own chat buttons we hide (see SPEC)
+DOWNLOAD_DIVIDER = f"#{CHAT_ELEM_ID} a.download-link::after"  # the divider Gradio draws right of the download link
+PAGE_CSS = (
+    ", ".join([*(f"#{CHAT_ELEM_ID} button[aria-label='{label}']" for label in HIDDEN_CHAT_BUTTONS), DOWNLOAD_DIVIDER])
+    + " { display: none !important; }"
+)
 DELETE_CACHE = (3600, 3600)  # Gradio cache cleanup: every hour, files older than an hour
 
 
@@ -437,7 +481,8 @@ app = create_app()
 `http = httpx.AsyncClient(transport=httpx.ASGITransport(app=api))` and the URL `IN_PROCESS_BACKEND_URL`; else
 `http = httpx.AsyncClient()` and `settings.backend_url`. `_close_on_shutdown(api, http)`;
 `client = BackendClient(url, settings.request_timeout_s, http)`;
-return `gr.mount_gradio_app(api, build_ui(client, settings, charts_dir()), path="/")`.
+return `gr.mount_gradio_app(api, build_ui(client, settings, charts_dir()), path="/", css=PAGE_CSS)` (`PAGE_CSS` imported
+from `frontend/ui.py`).
 The in-process calls work at run time because uvicorn runs the lifespan of `api` (the outer app), which fills
 `api.state`. Local run: `uv run uvicorn llm_data_analyst.main:app --port 8000`.
 
@@ -511,10 +556,16 @@ Unit tests mirror `src/` (`tests/unit/frontend/<module>_test.py`, `tests/unit/ma
   `None` → `""`, missing key in a preview row → `""`); ask success (entries in order, titles/bodies, the conversation grew by
   exactly question + answer, inputs not modified, question and key stripped before use); a client error leaves the given
   lists unchanged and saves no chart; `format_tool_body` with long args (cut at 500 + `…`), Unicode kept, sorted keys,
-  empty args `{}`; `save_chart` writes a valid PNG (`tests/shared/png.py`), name `chart_<id>.png`, two charts with the
-  same id land in different folders.
+  empty args `{}`; `save_chart` writes a valid PNG (`tests/shared/png.py`), name `<chart_file_stem(title)>_<first 6 chars
+  of its folder name>.png`, two charts with the same id and title land in different folders with different names;
+  `chart_file_stem`: `"Orders per city"` → `orders_per_city`, Cyrillic kept (`"Кількість по містах (2025)"` →
+  `кількість_по_містах_2025`), punctuation and emoji dropped (`"📊 Sales!!"` → `sales`), cut at 40 chars with no
+  trailing `_`, `""` and a title of only symbols or spaces → `chart`.
 - **ui** (build only; callbacks called directly): title, analytics off, `delete_cache`; components and labels exist (key
   is a password field, file field accepts `.csv`, dataset info hidden at start); examples equal `texts.EXAMPLE_QUESTIONS`;
+  the chatbot has `buttons == CHAT_BUTTONS` (no "share") and `elem_id == CHAT_ELEM_ID`; `PAGE_CSS` equals
+  `"#chat button[aria-label='Share'], #chat button[aria-label='Clear'], #chat a.download-link::after { display: none
+  !important; }"` written on one line, with a single space where this line wraps (the literal is the thing asserted);
   `render_chat` for the three entry kinds (metadata `status` `done`; image with the download button); `load_for_ui`
   success values, and on failure a `UserWarning` with the message plus `no_change(6)` (no exception); `ask_for_ui` success
   (question cleared, chat appended), on failure (a pre-check and a client error) a `UserWarning` with the message plus
@@ -534,7 +585,7 @@ Unit tests mirror `src/` (`tests/unit/frontend/<module>_test.py`, `tests/unit/ma
   returns other HTML unchanged; `EnglishPageMiddleware` around a tiny Starlette/FastAPI app: the HTML at `/` gets the
   script and a matching `content-length`, and a body sent in several chunks is handled; unchanged: another path, a non-GET
   method, a non-200 status, a non-HTML type, a `content-encoding` response, a non-http scope (lifespan); `create_app`
-  adds the middleware.
+  adds the middleware. `create_app` mounts the UI with `css=PAGE_CSS`.
 - **Integration (pairs)**, under `tests/integration/`:
   - `frontend_client_backend_api_test.py`: real `BackendClient` → real `create_api()` app in-process (lifespan entered),
     `fake_groq` behind the real `GroqClient`: upload the sample CSV (expected kinds per column, `rows == 200`); ask with a
@@ -548,13 +599,16 @@ Unit tests mirror `src/` (`tests/unit/frontend/<module>_test.py`, `tests/unit/ma
   - `frontend_ui_handlers_test.py`: `load_for_ui` and `ask_for_ui` with the real handlers and client (MockTransport):
     success values, a backend error → a `UserWarning` with the mapped text and the no-change values, expired → reset values.
   - `main_app_test.py`: `with TestClient(create_app())`: `GET /api/health` is 200, `GET /` serves the page with the title
-    and with `ENGLISH_LOCALE_SCRIPT` placed before the first `<script type="module"`,
+    and with `ENGLISH_LOCALE_SCRIPT` placed before the first `<script type="module"`, `GET /config` returns
+    `"css" == PAGE_CSS`,
     an upload through the combined app works (the lifespan filled the store).
   Integration coverage ≥ 95%, unit 100%, combined 100% (CI gates; never lower them).
 
 ## Acceptance criteria
 1. Every row of the error mapping and every pre-check is covered by a unit test; pre-checks assert no request.
-2. A chart returned by the agent shows in the chat as an image whose file is `chart_<id>.png`.
+2. A chart returned by the agent shows in the chat as an image whose file is named after its title plus a short unique
+   part (`<stem>_<6 chars>.png`); charts of different questions never share a download name. Neither the chat nor a chart
+   message shows a "share" button, and the chat has no own "Clear" button (only the page's "Clear chat").
 3. In a real browser, checked by the student locally: load the sample, ask the example questions (one bar chart split by
    payment, one line chart), see the collapsed tool calls and the answers, download a chart PNG. If the chat image has no
    download button, run plan session S5.

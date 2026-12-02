@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 
 from llm_data_analyst.frontend import texts
 from llm_data_analyst.frontend.assets import SAMPLE_CSV
+from llm_data_analyst.frontend.ui import PAGE_CSS
 from llm_data_analyst.main import ENGLISH_LOCALE_SCRIPT
 
 
@@ -19,6 +20,10 @@ def test_root_serves_the_page_with_its_title(combined_app_client: TestClient) ->
 
     assert response.status_code == 200
     assert texts.PAGE_TITLE in response.text  # Gradio 6 holds the title only in its embedded config
+
+
+def test_the_page_config_carries_the_css_that_hides_the_chat_buttons(combined_app_client: TestClient) -> None:
+    assert combined_app_client.get("/config").json()["css"] == PAGE_CSS
 
 
 def test_the_page_forces_english_before_the_gradio_module_script(combined_app_client: TestClient) -> None:
