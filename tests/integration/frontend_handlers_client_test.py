@@ -9,7 +9,13 @@ from llm_data_analyst.frontend import texts
 from llm_data_analyst.frontend.assets import SAMPLE_CSV
 from llm_data_analyst.frontend.client import BackendClient
 from llm_data_analyst.frontend.errors import InvalidInputError, RequestFailedError
-from llm_data_analyst.frontend.handlers import CHART_SUFFIX_CHARS, ask_question, chart_file_stem, load_dataset
+from llm_data_analyst.frontend.handlers import (
+    CHART_SUFFIX_CHARS,
+    ask_question,
+    chart_file_stem,
+    load_dataset,
+    restore_dataset,
+)
 from tests.integration.conftest import API_KEY, ClientMaker, record_and_reply
 from tests.shared.factories.api import AnswerResponseFactory, DatasetResponseFactory, ErrorResponseFactory
 from tests.shared.png import png_size
@@ -34,6 +40,20 @@ async def test_load_dataset_sends_the_sample_and_returns_the_summary(
     assert SAMPLE_CSV.read_bytes() in request.content
     assert loaded.dataset_id == body["dataset_id"]
     assert "200 rows" in loaded.summary
+
+
+async def test_restore_dataset_reads_the_stored_dataset_with_one_get(
+    make_client: ClientMaker, received_requests: list[httpx.Request]
+) -> None:
+    body = DatasetResponseFactory.build(dataset_id="ds1", rows=200)
+    client = make_client(record_and_reply(received_requests, httpx.Response(200, json=body)))
+
+    loaded = await restore_dataset("ds1", client)
+
+    assert [(r.method, r.url.path) for r in received_requests] == [("GET", "/api/v1/datasets/ds1")]
+    assert loaded.dataset_id == "ds1"
+    assert "200 rows" in loaded.summary
+    assert loaded.preview_headers == [c["name"] for c in body["columns"]]
 
 
 async def test_ask_question_writes_the_chart_file_and_sends_the_trimmed_key(
