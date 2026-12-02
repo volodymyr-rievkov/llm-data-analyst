@@ -62,6 +62,11 @@ def _preview_rows(info: DatasetInfo) -> list[list[Any]]:
     return [["" if (value := row.get(name)) is None else value for name in headers] for row in info.preview]
 
 
+def _loaded(info: DatasetInfo) -> LoadedDataset:
+    summary = texts.dataset_summary(info.rows, [(c.name, c.kind) for c in info.columns])
+    return LoadedDataset(info.dataset_id, summary, [c.name for c in info.columns], _preview_rows(info))
+
+
 def _entries(text: str, answer: Answer, charts_dir: Path) -> list[ChatEntry]:
     steps = [ChatEntry("assistant", format_tool_body(s), title=format_tool_title(s)) for s in answer.steps]
     charts = [ChatEntry("assistant", c.title, image_path=str(save_chart(c, charts_dir))) for c in answer.charts]
@@ -79,9 +84,11 @@ def _read_checked(file: Path, max_bytes: int) -> bytes:
 async def load_dataset(path: str | Path, client: BackendClient, max_bytes: int) -> LoadedDataset:
     file = Path(path)
     content = _read_checked(file, max_bytes)
-    info = await client.upload_dataset(file.name, content)
-    summary = texts.dataset_summary(info.rows, [(c.name, c.kind) for c in info.columns])
-    return LoadedDataset(info.dataset_id, summary, [c.name for c in info.columns], _preview_rows(info))
+    return _loaded(await client.upload_dataset(file.name, content))
+
+
+async def restore_dataset(dataset_id: str, client: BackendClient) -> LoadedDataset:
+    return _loaded(await client.get_dataset(dataset_id))
 
 
 async def ask_question(  # noqa: PLR0913, PLR0917

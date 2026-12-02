@@ -18,6 +18,7 @@ from llm_data_analyst.frontend.handlers import (
     format_tool_body,
     format_tool_title,
     load_dataset,
+    restore_dataset,
     save_chart,
 )
 from tests.shared.factories.frontend import (
@@ -115,6 +116,42 @@ async def test_load_passes_a_client_error_through(backend: Any, csv_file: Path) 
         await load_dataset(csv_file, backend, MAX_BYTES)
 
     assert caught.value.message == texts.MSG_INVALID_CSV
+
+
+# ---- restore_dataset
+
+
+async def test_restore_returns_what_load_would_build_from_the_same_info(backend: Any, csv_file: Path) -> None:
+    info = DatasetInfoFactory.build(dataset_id="ds7")
+    backend.get_dataset.return_value = info
+    backend.upload_dataset.return_value = info
+
+    restored = await restore_dataset("ds7", backend)
+
+    assert restored == await load_dataset(csv_file, backend, MAX_BYTES)
+    backend.get_dataset.assert_awaited_once_with("ds7")
+
+
+async def test_restore_fills_a_missing_preview_key_with_an_empty_string(backend: Any) -> None:
+    backend.get_dataset.return_value = DatasetInfoFactory.build(preview=[{"city": "Lviv"}])
+
+    restored = await restore_dataset("ds1", backend)
+
+    assert restored.preview_rows == [["Lviv", ""]]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [DatasetExpiredError(texts.MSG_DATASET_EXPIRED), RequestFailedError(texts.MSG_GENERIC)],
+    ids=["expired", "failed"],
+)
+async def test_restore_passes_a_client_error_through_unchanged(backend: Any, error: RequestFailedError) -> None:
+    backend.get_dataset.side_effect = error
+
+    with pytest.raises(RequestFailedError) as caught:
+        await restore_dataset("ds1", backend)
+
+    assert caught.value is error
 
 
 # ---- ask_question
