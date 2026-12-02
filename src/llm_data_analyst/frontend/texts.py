@@ -6,7 +6,7 @@ DESCRIPTION = (
     "Upload a CSV file and ask questions about it in plain language, in any language. "
     "The agent answers by calling fixed analysis tools on your table and can draw charts; it never runs code. "
     "Your Groq API key is sent with each question and is never stored. "
-    "Reloading the page clears the dataset and the chat."
+    "Reloading the page brings your dataset back while the server still holds it, but starts a new chat."
 )
 KEY_LABEL = "Groq API key"
 KEY_URL = "https://console.groq.com/keys"

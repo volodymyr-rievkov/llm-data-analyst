@@ -1,5 +1,6 @@
 """Gradio page. Callbacks stay thin: the logic lives in `handlers`. See specs/frontend/SPEC.md."""
 
+import functools
 from pathlib import Path
 from typing import Any, Literal
 
@@ -10,7 +11,7 @@ from llm_data_analyst.frontend.assets import SAMPLE_CSV
 from llm_data_analyst.frontend.client import BackendClient
 from llm_data_analyst.frontend.config import FrontendSettings
 from llm_data_analyst.frontend.errors import DatasetExpiredError, FrontendError
-from llm_data_analyst.frontend.handlers import ChatEntry, ask_question, load_dataset
+from llm_data_analyst.frontend.handlers import ChatEntry, LoadedDataset, ask_question, load_dataset, restore_dataset
 from llm_data_analyst.frontend.models import Message
 
 CHAT_HEIGHT = 520
@@ -24,6 +25,7 @@ PAGE_CSS = (
     + " { display: none !important; } "
     + f"{CHART_TITLE} {{ position: static !important; margin-bottom: var(--size-2); }}"
 )
+DATASET_STORAGE_KEY = "llm_data_analyst_dataset_id"  # the browser storage entry that keeps the dataset id
 DELETE_CACHE = (3600, 3600)  # Gradio cache cleanup: every hour, files older than an hour
 
 
@@ -46,6 +48,24 @@ async def load_for_ui(path: str, client: BackendClient, max_bytes: int) -> tuple
     except FrontendError as error:
         gr.Warning(error.message, title=texts.ERROR_TITLE)
         return no_change(6)
+    return _dataset_values(loaded)
+
+
+async def restore_for_ui(dataset_id: str | None, client: BackendClient) -> tuple[Any, ...]:
+    if not dataset_id:
+        return no_change(6)
+    try:
+        loaded = await restore_dataset(dataset_id, client)
+    except DatasetExpiredError as error:
+        gr.Warning(error.message)
+        return reset_dataset()
+    except FrontendError as error:
+        gr.Warning(error.message, title=texts.ERROR_TITLE)
+        return reset_dataset()
+    return _dataset_values(loaded)
+
+
+def _dataset_values(loaded: LoadedDataset) -> tuple[Any, ...]:
     table = {"headers": loaded.preview_headers, "data": loaded.preview_rows}
     return (
         loaded.dataset_id,
@@ -121,7 +141,7 @@ def build_ui(client: BackendClient, settings: FrontendSettings, charts_dir: Path
             clear_button = gr.Button(texts.CLEAR_BUTTON)
         gr.Examples(examples=texts.EXAMPLE_QUESTIONS, inputs=question_box)
 
-        dataset_state = gr.State(None)
+        dataset_state = gr.BrowserState(None, storage_key=DATASET_STORAGE_KEY)
         conversation_state = gr.State([])
         chat_state = gr.State([])
         loaded_outputs = [dataset_state, conversation_state, chat_state, chatbot, summary_md, preview_df]
@@ -129,6 +149,14 @@ def build_ui(client: BackendClient, settings: FrontendSettings, charts_dir: Path
         file_field.upload(load_uploaded, inputs=file_field, outputs=loaded_outputs, api_name="load_dataset")
         sample_button.click(load_sample, outputs=loaded_outputs, api_name="load_sample")
         file_field.clear(reset_dataset, outputs=loaded_outputs, api_name="reset_dataset")
+        demo.load(
+            functools.partial(restore_for_ui, client=client),
+            inputs=dataset_state,
+            outputs=loaded_outputs,
+            api_name="restore_dataset",
+            show_progress="hidden",
+            concurrency_limit=None,
+        )
 
         # Lock Send while a question runs; unlock after a success (`.then`) and after an error (`.failure`).
         # See the frontend SPEC (Verified Gradio facts) for why both are needed.
