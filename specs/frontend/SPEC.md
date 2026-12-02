@@ -20,6 +20,8 @@ The frontend talks to the backend **only over HTTP** and **never imports** from 
   `{"answer": str, "steps": [{"tool": str, "args": object, "summary": str, "is_error": bool}], "charts": [{"id": int, "title": str, "png_base64": str}]}`.
   The backend keeps only the last `HISTORY_MESSAGES` (10) messages, cuts older ones, and rejects a last message over
   `MAX_MESSAGE_CHARS` (2000). The answer is already in the language of the question (backend language check).
+- `GET /api/v1/datasets/{dataset_id}` → `200` with the same body as the upload; `404 dataset_not_found` when gone. No
+  key. Added by `specs/restore-dataset/SPEC.md`.
 - `GET /api/health` → `{"status": "ok"}`.
 - Every error body is `{"code": str, "detail": str}`. Codes: `file_too_large` 413, `invalid_csv` 422, `dataset_not_found`
   404, `invalid_request` 422, `invalid_messages` 422, `message_too_long` 422, `missing_api_key` 401, `invalid_api_key` 401,
@@ -99,8 +101,9 @@ The frontend talks to the backend **only over HTTP** and **never imports** from 
    `gr.Button(texts.SEND_BUTTON, variant="primary")` and `gr.Button(texts.CLEAR_BUTTON)`.
 7. `gr.Examples(examples=texts.EXAMPLE_QUESTIONS, inputs=question_box)`.
 
-Per-session state (`gr.State`, never shown): `dataset_state` (`str | None`, the dataset id), `conversation_state`
-(`list[Message]`, text only), `chat_state` (`list[ChatEntry]`, what the chatbot shows).
+State (never shown): `dataset_state` (`str | None`, the dataset id) is a `gr.BrowserState` that survives a reload (see
+`specs/restore-dataset/SPEC.md`); `conversation_state` (`list[Message]`, text only) and `chat_state`
+(`list[ChatEntry]`, what the chatbot shows) are per-session `gr.State`.
 
 ## Texts (`frontend/texts.py`; all user-facing text lives here)
 ```python
@@ -110,7 +113,7 @@ DESCRIPTION = (
     "Upload a CSV file and ask questions about it in plain language, in any language. "
     "The agent answers by calling fixed analysis tools on your table and can draw charts; it never runs code. "
     "Your Groq API key is sent with each question and is never stored. "
-    "Reloading the page clears the dataset and the chat."
+    "Reloading the page brings your dataset back while the server still holds it, but starts a new chat."
 )
 KEY_LABEL = "Groq API key"
 KEY_URL = "https://console.groq.com/keys"
@@ -260,6 +263,7 @@ KEY_HEADER = "X-Groq-Api-Key"
 class BackendClient:
     def __init__(self, base_url: str, timeout: float, http: httpx.AsyncClient) -> None: ...
     async def upload_dataset(self, filename: str, content: bytes) -> DatasetInfo: ...
+    async def get_dataset(self, dataset_id: str) -> DatasetInfo: ...  # see specs/restore-dataset/SPEC.md
     async def ask(self, dataset_id: str, messages: list[Message], api_key: str) -> Answer: ...
 ```
 - URLs: `f"{base_url.rstrip('/')}{DATASETS_PATH}"` and
@@ -308,6 +312,7 @@ class AskResult:
 
 
 async def load_dataset(path: str | Path, client: BackendClient, max_bytes: int) -> LoadedDataset: ...
+async def restore_dataset(dataset_id: str, client: BackendClient) -> LoadedDataset: ...  # specs/restore-dataset/SPEC.md
 async def ask_question(
     question: str,
     api_key: str,
@@ -383,6 +388,7 @@ DELETE_CACHE = (3600, 3600)  # Gradio cache cleanup: every hour, files older tha
 
 def render_chat(entries: list[ChatEntry]) -> list[gr.ChatMessage]: ...
 async def load_for_ui(path: str, client: BackendClient, max_bytes: int) -> tuple[Any, ...]: ...
+async def restore_for_ui(dataset_id: str | None, client: BackendClient) -> tuple[Any, ...]: ...  # restore-dataset SPEC
 async def ask_for_ui(
     question: str, api_key: str, dataset_id: str | None, conversation: list[Message], chat: list[ChatEntry],
     client: BackendClient, charts_dir: Path,
@@ -420,12 +426,14 @@ no error box, see "Verified Gradio facts").
 **`reset_dataset`** (file field cleared by the user) → `(None, [], [], [], gr.update(value="", visible=False),
 gr.update(value=None, visible=False))` for `[dataset_state, conversation_state, chat_state, chatbot, summary_md, preview_df]`.
 
-**Events** (`build_ui`; every callback is a closure that calls the module function with `client`, settings or `charts_dir`):
+**Events** (`build_ui`; every callback is a closure that calls the module function with `client`, settings or `charts_dir`, except
+`restore_dataset`, which is a `functools.partial`, see `specs/restore-dataset/SPEC.md`):
 | Trigger | Function | api_name | Notes |
 |---|---|---|---|
 | `file.upload` | `load_for_ui(path, ...)` | `load_dataset` | |
 | `sample_button.click` | `load_for_ui(str(SAMPLE_CSV), ...)` | `load_sample` | the file field is not touched |
 | `file.clear` | `reset_dataset` | `reset_dataset` | |
+| `demo.load` | `restore_for_ui(dataset_id, ...)` | `restore_dataset` | `show_progress="hidden"`, `concurrency_limit=None`; see `specs/restore-dataset/SPEC.md` |
 | `gr.on([send.click, question_box.submit])` | lock: `gr.update(interactive=False)` → `send` | — | `api_visibility="private"`, `queue=False` |
 | `.then(...)` | `ask_for_ui` | `ask` | `concurrency_limit=None` (users never wait for each other) |
 | `.then(...)` on `ask` | unlock: `gr.update(interactive=True)` → `send` | — | `api_visibility="private"`; runs after a success |
@@ -530,13 +538,14 @@ class EnglishPageMiddleware:
 ## Non-functional
 - Python 3.13, typed, ruff and mypy (strict) clean, complexity ≤ 5; no real Groq call in any test.
 - Different users never wait for each other (`concurrency_limit=None` on `ask`).
-- A page reload loses the dataset and the chat (per-session state); the description says so.
+- A page reload keeps the dataset id (browser storage) and loses the chat (per-session state); the description says so.
+  Details in `specs/restore-dataset/SPEC.md`.
 - Chart files: the originals stay under `charts_dir()` (a few tens of KB each; the free Render disk is wiped on every
   restart or sleep); Gradio's copies are cleaned by `delete_cache`. Accepted, no pruning code.
 
 ## Out of scope
 Streaming, showing the question before the answer arrives, editing or retrying a message, a charts panel (only as the
-S5 fallback), persistence across reloads, authentication, a pre-check of the question length (the backend checks it
+S5 fallback), keeping the chat or the key across reloads (only the dataset id is kept), authentication, a pre-check of the question length (the backend checks it
 before any Groq call), translations of the UI.
 
 ## Test cases (write each first, see it fail)

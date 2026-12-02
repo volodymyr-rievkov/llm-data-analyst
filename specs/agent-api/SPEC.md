@@ -65,6 +65,10 @@ Step 2 of 4 (`data-tools` → `agent-api` → `frontend` → `deploy`). Step 1 i
   Built from `describe_dataset` (step 1). Field is named `kind` (number | date | boolean | text).
 - No `file` field → `422 invalid_request`. An empty file (field present, 0 bytes) → `422 invalid_csv` (from `load_csv`).
 
+### `GET /api/v1/datasets/{dataset_id}`
+Added later by `specs/restore-dataset/SPEC.md` (the source of truth for it): the stored dataset in the upload's `200`
+shape, `404 dataset_not_found` when unknown or expired. No key. The lookup resets the dataset's idle time.
+
 ### `POST /api/v1/datasets/{dataset_id}/messages`
 - Header `X-Groq-Api-Key` (required). Body `{"messages": [{"role": "user"|"assistant", "content": "..."}]}`.
 - `200`:
