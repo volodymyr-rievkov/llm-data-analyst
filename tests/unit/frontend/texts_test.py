@@ -54,3 +54,8 @@ def test_an_example_question_is_in_cyrillic() -> None:
 
 def test_error_title_is_error() -> None:
     assert texts.ERROR_TITLE == "Error"
+
+
+def test_key_hint_is_a_markdown_link_to_the_groq_keys_page() -> None:
+    assert texts.KEY_URL == "https://console.groq.com/keys"
+    assert f"Don't have one? [Get a free key]({texts.KEY_URL})." == texts.KEY_INFO
