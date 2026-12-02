@@ -1,0 +1,496 @@
+# Frontend spec: Gradio UI and the single-process app
+
+## Purpose
+A web page where a user pastes a Groq API key, uploads a CSV (or loads a built-in sample), and chats with the agent.
+The chat shows which tools the agent called (collapsed), the answer, and any charts, each with a download button.
+Step 3 of 4 (`data-tools` → `agent-api` → `frontend` → `deploy`). Steps 1–2 and `answer-quality` are merged into `master`;
+this branch is rebased onto it. The brief asks for Gradio, a short description of the service on the page, and a key field
+so the key is never in code.
+
+This SPEC is the source of truth for the frontend. Names, texts and values in code blocks and tables are exact: copy them.
+
+## Backend contract (as built on `master`; do not re-derive)
+The frontend talks to the backend **only over HTTP** and **never imports** from `llm_data_analyst.backend` (only
+`main.py`, the wiring, does). Tests may import backend code (schemas, settings, `create_api`).
+- `POST /api/v1/datasets`: multipart, one file field `file`. `200`
+  `{"dataset_id": str, "rows": int, "columns": [{"name": str, "kind": "number"|"date"|"boolean"|"text"}], "preview": [{<column>: value|null}, ...]}`.
+  `preview` holds the first 5 rows; dates are ISO strings (`2025-04-25T00:00:00`), empty cells are `null`.
+- `POST /api/v1/datasets/{dataset_id}/messages`: header `X-Groq-Api-Key`, body
+  `{"messages": [{"role": "user"|"assistant", "content": str}, ...]}` (last one `user`). `200`
+  `{"answer": str, "steps": [{"tool": str, "args": object, "summary": str, "is_error": bool}], "charts": [{"id": int, "title": str, "png_base64": str}]}`.
+  The backend keeps only the last `HISTORY_MESSAGES` (10) messages, cuts older ones, and rejects a last message over
+  `MAX_MESSAGE_CHARS` (2000). The answer is already in the language of the question (backend language check).
+- `GET /api/health` → `{"status": "ok"}`.
+- Every error body is `{"code": str, "detail": str}`. Codes: `file_too_large` 413, `invalid_csv` 422, `dataset_not_found`
+  404, `invalid_request` 422, `invalid_messages` 422, `message_too_long` 422, `missing_api_key` 401, `invalid_api_key` 401,
+  `rate_limited` 429 (with header `Retry-After: <whole seconds>` when the wait is known), `provider_error` 502,
+  `provider_timeout` 504, `agent_timeout` 504, `not_found` 404, `method_not_allowed` 405, `http_error`, `internal_error` 500.
+- The backend app (`create_api()`) creates its HTTP client and dataset store in its **lifespan**. `httpx.ASGITransport`
+  does not run a lifespan: an in-process test must enter `app.router.lifespan_context(app)` (or use
+  `with TestClient(app)`), as lab 8 does.
+- `AGENT_TIMEOUT_S` default is **45** s for the whole question (Groq 429 retry waits and the language check included).
+
+## Verified Gradio facts (Gradio 6.32.0, the latest release; checked by a spike on 2026-12-01; do not re-derive)
+- `gr.ChatMessage(role=..., content=..., metadata={"title": ..., "status": "done"})` shows a collapsible block that starts
+  **closed** (`status: "done"`).
+- A chat message can hold a component: `gr.ChatMessage(content=gr.Image(value=<png path>, label=..., buttons=["download", "fullscreen"]))`.
+  Building the `gr.Image` copies the file into Gradio's cache at once (folder named by content hash, **file name kept**,
+  so the download is `chart_<id>.png`). The copy survives deleting the original.
+- **Never read the chatbot value back as an input**: its preprocess re-opens images from the original paths and fails
+  when they are gone. The page keeps its own chat state (plain data) and re-renders the chatbot from it.
+- `gr.File` events: `change`, `select`, `clear`, `upload`, `delete`, `download`. We use `upload` (user upload only) and
+  `clear` (user clicked ×). A sample button is used instead of `gr.Examples` on the file field.
+- `gr.update(...)` returns a plain dict (`{"__type__": "update", ...}`); `gr.update()` with no arguments changes nothing.
+- `gr.Dataframe` accepts `{"headers": [...], "data": [[...], ...]}`.
+- `gr.Warning(msg)` outside a running event only emits a Python `UserWarning` (tests can catch it with `pytest.warns`).
+- `gr.on(triggers=[button.click, textbox.submit], ...)` registers one function for both triggers; `.then(...)` runs after
+  the previous step **even when it raised**.
+- `gr.Blocks(title=..., analytics_enabled=False, delete_cache=(frequency_s, age_s))`. `gr.mount_gradio_app` wraps the parent
+  app's lifespan and runs the Gradio lifespan (cache cleanup) inside it.
+- Whether the browser shows the `download` button of an image **inside a chat message** cannot be checked without a
+  browser. The student checks it (Acceptance 3). If it is missing, plan session S5 adds a fallback; nothing else changes.
+
+## Page (English UI; top to bottom)
+1. `gr.Markdown(texts.TITLE)` and `gr.Markdown(texts.DESCRIPTION)`.
+2. Key: `gr.Textbox(label=texts.KEY_LABEL, type="password", info=texts.KEY_INFO)`.
+3. A row: file field `gr.File(label=texts.upload_label(max_upload_bytes), file_types=[".csv"], type="filepath")` and
+   `gr.Button(texts.SAMPLE_BUTTON)`.
+4. Dataset info, hidden until a dataset is loaded: `gr.Markdown(visible=False)` (summary) and
+   `gr.Dataframe(label=texts.PREVIEW_LABEL, interactive=False, visible=False)` (preview).
+5. `gr.Chatbot(label=texts.CHAT_LABEL, height=CHAT_HEIGHT)`.
+6. Question box `gr.Textbox(label=texts.QUESTION_LABEL, placeholder=texts.QUESTION_PLACEHOLDER)`, then a row with
+   `gr.Button(texts.SEND_BUTTON, variant="primary")` and `gr.Button(texts.CLEAR_BUTTON)`.
+7. `gr.Examples(examples=texts.EXAMPLE_QUESTIONS, inputs=question_box)`.
+
+Per-session state (`gr.State`, never shown): `dataset_state` (`str | None`, the dataset id), `conversation_state`
+(`list[Message]`, text only), `chat_state` (`list[ChatEntry]`, what the chatbot shows).
+
+## Texts (`frontend/texts.py`; all user-facing text lives here)
+```python
+PAGE_TITLE = "LLM Data Analyst"
+TITLE = "# LLM Data Analyst"
+DESCRIPTION = (
+    "Upload a CSV file and ask questions about it in plain language, in any language. "
+    "The agent answers by calling fixed analysis tools on your table and can draw charts; it never runs code. "
+    "Your Groq API key is sent with each question and is never stored. "
+    "Reloading the page clears the dataset and the chat."
+)
+KEY_LABEL = "Groq API key"
+KEY_INFO = "Get a free key at https://console.groq.com/keys"
+SAMPLE_BUTTON = "Load sample data"
+PREVIEW_LABEL = "First rows"
+CHAT_LABEL = "Chat"
+QUESTION_LABEL = "Your question"
+QUESTION_PLACEHOLDER = "For example: How many orders came from each city?"
+SEND_BUTTON = "Send"
+CLEAR_BUTTON = "Clear chat"
+EXAMPLE_QUESTIONS = [
+    ["How many orders came from each city?"],
+    ["What share of orders was returned in each city?"],
+    ["Show a bar chart of the number of orders per category, split by payment method."],
+    ["Draw a line chart of the total quantity sold per month."],
+    ["Чи є незвичайні значення в кількості товару (quantity)?"],
+]
+
+TOOL_TITLE = "🔧 {tool}"
+TOOL_ERROR_TITLE = "⚠️ {tool} (error)"
+TOOL_BODY = "```json\n{args}\n```\n{summary}"
+
+MSG_ENTER_KEY = "Enter your Groq API key first."
+MSG_CHECK_KEY = "Check your Groq API key."
+MSG_NO_DATASET = "Upload a CSV file or load the sample data first."
+MSG_EMPTY_QUESTION = "Enter a question first."
+MSG_NOT_CSV = "Please upload a .csv file."
+MSG_FILE_TOO_LARGE = "The file is too large. Use a smaller CSV."
+MSG_INVALID_CSV = "The file could not be read as a CSV table."
+MSG_DATASET_EXPIRED = "Your data session expired. Upload the file again."
+MSG_TOO_LONG = "The question is too long. Shorten it and try again."
+MSG_RATE_LIMITED = "Groq rate limit reached. Wait a minute and try again."
+MSG_RATE_LIMITED_WAIT = "Groq rate limit reached. Wait {seconds} s and try again."
+MSG_PROVIDER_ERROR = "Groq had a problem. Try again."
+MSG_PROVIDER_TIMEOUT = "Groq took too long to answer. Try again."
+MSG_AGENT_TIMEOUT = "The analysis took too long. Try a simpler question."
+MSG_GENERIC = "Something went wrong. Please try again."
+
+ERROR_MESSAGES = {
+    "missing_api_key": MSG_CHECK_KEY,
+    "invalid_api_key": MSG_CHECK_KEY,
+    "file_too_large": MSG_FILE_TOO_LARGE,
+    "invalid_csv": MSG_INVALID_CSV,
+    "dataset_not_found": MSG_DATASET_EXPIRED,
+    "message_too_long": MSG_TOO_LONG,
+    "rate_limited": MSG_RATE_LIMITED,
+    "provider_error": MSG_PROVIDER_ERROR,
+    "provider_timeout": MSG_PROVIDER_TIMEOUT,
+    "agent_timeout": MSG_AGENT_TIMEOUT,
+}
+
+
+def upload_label(max_bytes: int) -> str:
+    return f"CSV file (up to {max_bytes / 1_000_000:g} MB)"
+
+
+def dataset_summary(rows: int, columns: list[tuple[str, str]]) -> str:
+    """`columns` holds (name, kind) pairs."""
+    row_word = "row" if rows == 1 else "rows"
+    column_word = "column" if len(columns) == 1 else "columns"
+    listed = ", ".join(f"{name} ({kind})" for name, kind in columns)
+    return f"**{rows} {row_word}, {len(columns)} {column_word}**\n\nColumns: {listed}"
+```
+Every code not in `ERROR_MESSAGES` (`invalid_request`, `invalid_messages`, `not_found`, `method_not_allowed`,
+`http_error`, `internal_error`, any unknown code), a missing or non-string code, a non-JSON or non-object body, and every
+network error map to `MSG_GENERIC`. The UI never shows the backend `detail`, a stack trace or the key.
+
+## Errors (`frontend/errors.py`)
+```python
+class FrontendError(Exception):
+    def __init__(self, message: str) -> None:
+        self.message = message
+        super().__init__(message)
+
+
+class InvalidInputError(FrontendError):
+    """A check before any request failed."""
+
+
+class RequestFailedError(FrontendError):
+    """The backend call failed or returned something unusable."""
+
+
+class DatasetExpiredError(RequestFailedError):
+    """The backend no longer holds the dataset (`dataset_not_found`)."""
+```
+
+## Models (`frontend/models.py`; frontend-owned, pydantic, never import the backend's)
+```python
+Message = dict[str, str]  # {"role": "user" | "assistant", "content": "..."}
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+
+class ColumnSummary(_Model):
+    name: str
+    kind: str
+
+
+class DatasetInfo(_Model):
+    dataset_id: str
+    rows: int
+    columns: list[ColumnSummary]
+    preview: list[dict[str, Any]]
+
+
+class ToolStep(_Model):
+    tool: str
+    args: dict[str, Any]
+    summary: str
+    is_error: bool
+
+
+class ChartImage(_Model):
+    id: int
+    title: str
+    png: bytes = Field(validation_alias="png_base64")
+
+    @field_validator("png", mode="before")
+    @classmethod
+    def _decode(cls, value: object) -> bytes:
+        """Strict base64. Pydantic turns only ValueError into a validation error, hence not TypeError."""
+        if not isinstance(value, str):
+            msg = "png_base64 must be a string"
+            raise ValueError(msg)  # noqa: TRY004
+        return base64.b64decode(value, validate=True)
+
+
+class Answer(_Model):
+    answer: str
+    steps: list[ToolStep]
+    charts: list[ChartImage]
+```
+(`binascii.Error` is a `ValueError`, so invalid base64 becomes a pydantic `ValidationError`.)
+
+## Client (`frontend/client.py`)
+```python
+DATASETS_PATH = "/api/v1/datasets"
+KEY_HEADER = "X-Groq-Api-Key"
+
+
+class BackendClient:
+    def __init__(self, base_url: str, timeout: float, http: httpx.AsyncClient) -> None: ...
+    async def upload_dataset(self, filename: str, content: bytes) -> DatasetInfo: ...
+    async def ask(self, dataset_id: str, messages: list[Message], api_key: str) -> Answer: ...
+```
+- URLs: `f"{base_url.rstrip('/')}{DATASETS_PATH}"` and
+  `f"{base_url.rstrip('/')}{DATASETS_PATH}/{urllib.parse.quote(dataset_id, safe='')}/messages"`.
+- Upload sends `files={"file": (filename, content, "text/csv")}`; ask sends `headers={KEY_HEADER: api_key}` and
+  `json={"messages": messages}`. Both pass `timeout=self._timeout`. The key travels **only** in that header.
+- `httpx.HTTPError`, `httpx.InvalidURL` or `UnicodeEncodeError` while sending → `RequestFailedError(MSG_GENERIC)`
+  raised `from None` (the original text may quote the key).
+- Non-2xx → `_error_for(response)`:
+  - body code `dataset_not_found` → `DatasetExpiredError(MSG_DATASET_EXPIRED)`;
+  - code `rate_limited` and a `Retry-After` header that is a whole number ≥ 1 (`str.isdigit()` and `int(...) >= 1`) →
+    `RequestFailedError(MSG_RATE_LIMITED_WAIT.format(seconds=<n>))`; other or missing header → `MSG_RATE_LIMITED`;
+  - otherwise `RequestFailedError(ERROR_MESSAGES.get(code, MSG_GENERIC))` (a non-string code counts as unknown).
+- 2xx: body parsed with `DatasetInfo.model_validate` / `Answer.model_validate`; a non-JSON body or a
+  `pydantic.ValidationError` → `RequestFailedError(MSG_GENERIC)` `from None`.
+- Helper `_json_object(response) -> dict[str, Any]` (lab 8): `{}` for a non-JSON or non-object body.
+
+## Handlers (`frontend/handlers.py`; UI-agnostic, raise `FrontendError`s)
+```python
+ARGS_MAX_CHARS = 500
+ELLIPSIS = "…"
+
+
+@dataclass(frozen=True)
+class LoadedDataset:
+    dataset_id: str
+    summary: str
+    preview_headers: list[str]
+    preview_rows: list[list[Any]]
+
+
+@dataclass(frozen=True)
+class ChatEntry:
+    """One chat bubble. `title` set = a collapsed tool call; `image_path` set = a chart (`text` is its title)."""
+
+    role: Literal["user", "assistant"]
+    text: str
+    title: str | None = None
+    image_path: str | None = None
+
+
+@dataclass(frozen=True)
+class AskResult:
+    conversation: list[Message]
+    entries: list[ChatEntry]  # only the new entries of this question
+
+
+async def load_dataset(path: str | Path, client: BackendClient, max_bytes: int) -> LoadedDataset: ...
+async def ask_question(
+    question: str,
+    api_key: str,
+    dataset_id: str | None,
+    conversation: list[Message],
+    client: BackendClient,
+    charts_dir: Path,
+) -> AskResult: ...
+def format_tool_title(step: ToolStep) -> str: ...
+def format_tool_body(step: ToolStep) -> str: ...
+def save_chart(chart: ChartImage, charts_dir: Path) -> Path: ...
+```
+**`load_dataset`**, in this order, no request until all checks pass:
+1. `Path(path).suffix.lower() != ".csv"` → `InvalidInputError(MSG_NOT_CSV)`.
+2. `Path(path).stat().st_size > max_bytes` → `InvalidInputError(MSG_FILE_TOO_LARGE)` (exactly `max_bytes` is allowed).
+3. Read the bytes, `info = await client.upload_dataset(Path(path).name, content)`.
+4. Return `LoadedDataset(info.dataset_id, dataset_summary(info.rows, [(c.name, c.kind) for c in info.columns]),
+   [c.name for c in info.columns], rows)`, where each preview row becomes `[row.get(name) for name in headers]` with
+   `None` replaced by `""`.
+
+**`ask_question`**, checks in this order, each with **no request**:
+1. `key = api_key.strip()`; empty → `InvalidInputError(MSG_ENTER_KEY)`.
+2. Key not header-safe (`not (key.isascii() and key.isprintable() and " " not in key)`) → `InvalidInputError(MSG_CHECK_KEY)`.
+3. `not dataset_id` → `InvalidInputError(MSG_NO_DATASET)`.
+4. `text = question.strip()`; empty → `InvalidInputError(MSG_EMPTY_QUESTION)`.
+
+Then `messages = [*conversation, {"role": "user", "content": text}]`, `answer = await client.ask(dataset_id, messages, key)`.
+The **input lists are never modified**. Result:
+- `conversation = [*messages, {"role": "assistant", "content": answer.answer}]` (text only, never steps or charts);
+- `entries`, in this order: `ChatEntry("user", text)`; one `ChatEntry("assistant", format_tool_body(s),
+  title=format_tool_title(s))` per step; `ChatEntry("assistant", answer.answer)`; one
+  `ChatEntry("assistant", chart.title, image_path=str(save_chart(chart, charts_dir)))` per chart.
+- Any `FrontendError` from the client propagates unchanged; nothing is saved for a failed question.
+
+**`format_tool_title`**: `TOOL_ERROR_TITLE` if `step.is_error` else `TOOL_TITLE`, `.format(tool=step.tool)`.
+**`format_tool_body`**: `args = json.dumps(step.args, ensure_ascii=False, sort_keys=True)`; if `len(args) > ARGS_MAX_CHARS`
+→ `args[:ARGS_MAX_CHARS] + ELLIPSIS`; return `TOOL_BODY.format(args=args, summary=step.summary)`.
+**`save_chart`**: folder `charts_dir / uuid.uuid4().hex` (created with `parents=True`), file `chart_<id>.png` with the
+PNG bytes; returns the file path. A new folder per chart, so ids that restart at 1 on every question never collide.
+
+## UI (`frontend/ui.py`)
+```python
+CHAT_HEIGHT = 520
+DELETE_CACHE = (3600, 3600)  # Gradio cache cleanup: every hour, files older than an hour
+
+
+def render_chat(entries: list[ChatEntry]) -> list[gr.ChatMessage]: ...
+async def load_for_ui(path: str, client: BackendClient, max_bytes: int) -> tuple[Any, ...]: ...
+async def ask_for_ui(
+    question: str, api_key: str, dataset_id: str | None, conversation: list[Message], chat: list[ChatEntry],
+    client: BackendClient, charts_dir: Path,
+) -> tuple[Any, ...]: ...
+def clear_chat() -> tuple[list[Message], list[ChatEntry], list[gr.ChatMessage]]: ...
+def reset_dataset() -> tuple[Any, ...]: ...
+def build_ui(client: BackendClient, settings: FrontendSettings, charts_dir: Path) -> gr.Blocks: ...
+```
+`ask_question` and `ask_for_ui` take more arguments than ruff's default limit: put `# noqa: PLR0913, PLR0917` on the
+`def` line, exactly as `backend/api/routes.py` does for `ask_question`. Those and the `TRY004` one in `models.py` are the
+only planned `noqa`s; for any other ruff finding change the code, and if that is not possible, stop and report.
+**`render_chat`**: entry with `title` → `gr.ChatMessage(role, content=text, metadata={"title": title, "status": "done"})`;
+with `image_path` → `gr.ChatMessage(role, content=gr.Image(value=image_path, label=text, buttons=["download", "fullscreen"]))`;
+else `gr.ChatMessage(role, content=text)`.
+
+**`load_for_ui`** → outputs `[dataset_state, conversation_state, chat_state, chatbot, summary_md, preview_df]`:
+success → `(dataset_id, [], [], [], gr.update(value=summary, visible=True),
+gr.update(value={"headers": headers, "data": rows}, visible=True))`; `FrontendError` → `raise gr.Error(message) from None`
+(Gradio then changes nothing, so the previous dataset stays).
+
+**`ask_for_ui`** → outputs `[question_box, dataset_state, conversation_state, chat_state, chatbot, summary_md, preview_df]`:
+- success → `("", dataset_id, result.conversation, new_chat, render_chat(new_chat), gr.update(), gr.update())` with
+  `new_chat = [*chat, *result.entries]`;
+- `DatasetExpiredError` → `gr.Warning(message)` and return the reset values: `(question, None, [], [], [],
+  gr.update(value="", visible=False), gr.update(value=None, visible=False))` (the question stays so it can be re-sent);
+- any other `FrontendError` → `raise gr.Error(message) from None` (chat, conversation and question stay as they were).
+
+**`clear_chat`** → `([], [], [])` for `[conversation_state, chat_state, chatbot]` (dataset and key stay).
+**`reset_dataset`** (file field cleared by the user) → `(None, [], [], [], gr.update(value="", visible=False),
+gr.update(value=None, visible=False))` for `[dataset_state, conversation_state, chat_state, chatbot, summary_md, preview_df]`.
+
+**Events** (`build_ui`; every callback is a closure that calls the module function with `client`, settings or `charts_dir`):
+| Trigger | Function | api_name | Notes |
+|---|---|---|---|
+| `file.upload` | `load_for_ui(path, ...)` | `load_dataset` | |
+| `sample_button.click` | `load_for_ui(str(SAMPLE_CSV), ...)` | `load_sample` | the file field is not touched |
+| `file.clear` | `reset_dataset` | `reset_dataset` | |
+| `gr.on([send.click, question_box.submit])` | lock: `gr.update(interactive=False)` → `send` | — | `api_visibility="private"`, `queue=False` |
+| `.then(...)` | `ask_for_ui` | `ask` | `concurrency_limit=None` (users never wait for each other) |
+| `.then(...)` | unlock: `gr.update(interactive=True)` → `send` | — | `api_visibility="private"`; runs even after an error |
+| `clear_button.click` | `clear_chat` | `clear_chat` | |
+
+Blocks: `gr.Blocks(title=texts.PAGE_TITLE, analytics_enabled=False, delete_cache=DELETE_CACHE)`. While `ask` runs,
+Gradio's own progress indicator shows on its outputs (the chatbot); nothing extra is built for a "working" state.
+
+## Configuration (`frontend/config.py`, `ANALYST_` prefix, `.env` file, `extra="ignore"`, frozen)
+| Setting | Type | Default | Meaning |
+|---|---|---|---|
+| `BACKEND_URL` | `str \| None`, validated by `require_http_url` | `None` | unset = call the API in the same process |
+| `REQUEST_TIMEOUT_S` | `float`, `gt=0` | `55` | one backend call; must stay above the backend `AGENT_TIMEOUT_S` (45) |
+| `MAX_UPLOAD_BYTES` | `int`, `gt=0` | `5_000_000` | **the same variable as the backend setting**, so the two limits never differ |
+
+`get_frontend_settings()` is `@lru_cache`d, like the backend's `get_settings()`.
+`charts_dir() -> Path` (in `config.py`): `Path(tempfile.gettempdir()) / "llm_data_analyst_charts"`.
+`.env.example` gets a frontend block (exact lines):
+```
+# Frontend: leave BACKEND_URL unset to call the API in the same process (any port works).
+# Set it only to use an API running elsewhere.
+# ANALYST_BACKEND_URL=http://127.0.0.1:8000
+# Seconds the page waits for one backend call (keep it above ANALYST_AGENT_TIMEOUT_S)
+# ANALYST_REQUEST_TIMEOUT_S=55
+```
+`ANALYST_MAX_UPLOAD_BYTES` is already listed (backend block) and is not repeated.
+
+**Shared URL check** (`src/llm_data_analyst/settings_utils.py`, new; outside `backend/` so both sides may import it):
+```python
+def require_http_url(value: str) -> str:
+    """The URL must be http(s) with a host; the string is returned unchanged."""
+```
+It holds the check that is today inside `backend/config.py` `_check_base_url` (`urlparse`, scheme in `{"http", "https"}`,
+a hostname, message `"must be an http(s) URL with a host"`). `_check_base_url` then just returns
+`require_http_url(value)`; the backend behaviour and its tests stay the same. The frontend uses
+`Annotated[str, AfterValidator(require_http_url)] | None = None`.
+
+## Sample dataset (`frontend/assets/sample_sales.csv`)
+`frontend/assets/__init__.py` holds only `SAMPLE_CSV = Path(__file__).parent / "sample_sales.csv"` (and a one-line
+docstring); `ui.py` and the tests import it from there.
+Fully synthetic (no real people), UTF-8, comma-separated, generated once by the seeded script in plan session S1
+(about 13 KB). 200 rows, columns and expected kinds after the backend loader:
+`order_id` number, `date` date (all 12 months of 2025), `city` text (6 Ukrainian city names in Cyrillic), `category` text,
+`product` text, `quantity` number (one outlier: order 137 has 250, all others 1–10), `unit_price` number, `discount`
+number (8 empty cells), `payment` text (`card`/`cash`/`online`), `returned` boolean (`true`/`false`, 20 true).
+These properties are asserted by tests, so a later edit cannot silently break the example questions. Hatch packages
+everything under `src/llm_data_analyst`, so the CSV is in the wheel and the Docker image.
+
+## `main.py` (`src/llm_data_analyst/main.py`)
+Same structure as lab 8's `main.py` (copy, adapt names):
+```python
+IN_PROCESS_BACKEND_URL = "http://in-process"  # placeholder host; the ASGI transport ignores it
+
+
+def _close_on_shutdown(app: FastAPI, http: httpx.AsyncClient) -> None: ...  # wraps app.router.lifespan_context
+def create_app() -> FastAPI: ...
+app = create_app()
+```
+`create_app()`: `settings = get_frontend_settings()`, `api = create_api()`; if `settings.backend_url is None`:
+`http = httpx.AsyncClient(transport=httpx.ASGITransport(app=api))` and the URL `IN_PROCESS_BACKEND_URL`; else
+`http = httpx.AsyncClient()` and `settings.backend_url`. `_close_on_shutdown(api, http)`;
+`client = BackendClient(url, settings.request_timeout_s, http)`;
+return `gr.mount_gradio_app(api, build_ui(client, settings, charts_dir()), path="/")`.
+The in-process calls work at run time because uvicorn runs the lifespan of `api` (the outer app), which fills
+`api.state`. Local run: `uv run uvicorn llm_data_analyst.main:app --port 8000`.
+
+## Non-functional
+- Python 3.13, typed, ruff and mypy (strict) clean, complexity ≤ 5; no real Groq call in any test.
+- Different users never wait for each other (`concurrency_limit=None` on `ask`).
+- A page reload loses the dataset and the chat (per-session state); the description says so.
+- Chart files: the originals stay under `charts_dir()` (a few tens of KB each; the free Render disk is wiped on every
+  restart or sleep); Gradio's copies are cleaned by `delete_cache`. Accepted, no pruning code.
+
+## Out of scope
+Streaming, showing the question before the answer arrives, editing or retrying a message, a charts panel (only as the
+S5 fallback), persistence across reloads, authentication, a pre-check of the question length (the backend checks it
+before any Groq call), translations of the UI.
+
+## Test cases (write each first, see it fail)
+Unit tests mirror `src/` (`tests/unit/frontend/<module>_test.py`, `tests/unit/main_test.py`,
+`tests/unit/settings_utils_test.py`).
+- **settings_utils**: http and https with a host pass and are returned unchanged; `ftp://x`, `http://`, `localhost:8000`,
+  `""` raise `ValueError` with the message. The backend config tests keep passing unchanged.
+- **texts**: `upload_label` for 5_000_000 → `"CSV file (up to 5 MB)"`, 1_500_000 → `"... 1.5 MB)"`; `dataset_summary`
+  singular/plural for rows and columns, the column list order and format; `ERROR_MESSAGES` keys are exactly the ten codes
+  of the table; every example question is non-empty and at least one has Cyrillic letters.
+- **config**: defaults; env overrides (`ANALYST_BACKEND_URL`, `ANALYST_REQUEST_TIMEOUT_S`, `ANALYST_MAX_UPLOAD_BYTES`);
+  rejections (bad URL, `0`, negative); `max_upload_bytes` default equals the backend `Settings` default; the
+  `.env.example` lines above are present; `get_frontend_settings` is cached; `charts_dir()` is under the system temp dir.
+- **models**: valid bodies parse; `png` is the decoded bytes; invalid base64, a non-string `png_base64`, missing fields
+  → `ValidationError`; extra fields ignored.
+- **client** (`httpx.MockTransport`): upload is multipart with field `file`, the file name and bytes; ask sends the key
+  header, the JSON body and the quoted dataset id in the URL; base URL with a trailing slash; both parse success; every row
+  of `ERROR_MESSAGES` (one parametrized test); unknown code, non-string code, non-JSON and non-object bodies → generic;
+  `dataset_not_found` → `DatasetExpiredError`; `rate_limited` with `Retry-After: 7` → the wait message with 7; with `0`,
+  `abc`, `1.5` or no header → `MSG_RATE_LIMITED`; a 200 with a malformed body → generic; transport error, timeout,
+  `InvalidURL` and a non-ASCII key (`UnicodeEncodeError`) → generic and the key is not in the message, `str(error)` or
+  `__cause__`/`__context__` text (`from None`); the timeout is passed on.
+- **handlers**: every pre-check of both use cases, with an autospec mock of `BackendClient` (assert it was not called);
+  `.CSV` upper case accepted; size exactly `max_bytes` accepted and `+1` rejected; load success (summary, headers,
+  `None` → `""`, missing key in a preview row → `""`); ask success (entries in order, titles/bodies, the conversation grew by
+  exactly question + answer, inputs not modified, question and key stripped before use); a client error leaves the given
+  lists unchanged and saves no chart; `format_tool_body` with long args (cut at 500 + `…`), Unicode kept, sorted keys,
+  empty args `{}`; `save_chart` writes a valid PNG (`tests/shared/png.py`), name `chart_<id>.png`, two charts with the
+  same id land in different folders.
+- **ui** (build only; callbacks called directly): title, analytics off, `delete_cache`; components and labels exist (key
+  is a password field, file field accepts `.csv`, dataset info hidden at start); examples equal `texts.EXAMPLE_QUESTIONS`;
+  `render_chat` for the three entry kinds (metadata `status` `done`; image with the download button); `load_for_ui`
+  success values and `gr.Error` on failure; `ask_for_ui` success (question cleared, chat appended), `gr.Error` on failure,
+  expired → `UserWarning` plus reset values; `clear_chat` and `reset_dataset` values; the event table: api names, the
+  sample callback loads `SAMPLE_CSV`, lock → ask → unlock order, unlock is a `.then` (runs after a failure), lock and
+  unlock private, `ask` has `concurrency_limit=None`, `ask` is triggered by both the button and Enter.
+- **sample CSV** (`tests/unit/frontend/assets/sample_sales_test.py`, reads the file with the standard `csv` module): exists, ≤ 30 KB, UTF-8, the 10 column names in
+  order, 200 rows, Cyrillic city names, the `quantity` outlier (order 137 = 250, all others ≤ 10), 8 empty `discount` cells,
+  `returned` only `true`/`false`, 12 distinct months.
+- **main** (unit, lab 8 style): mounts the UI at `/` on the API app; in-process transport when `BACKEND_URL` is unset;
+  network client otherwise; `build_ui` gets the client, the settings and `charts_dir()`; the in-process client reaches
+  `/api/health`; the HTTP client stays open while the app runs and is closed on shutdown; `main.app` is a FastAPI app.
+- **Integration (pairs)**, under `tests/integration/`:
+  - `frontend_client_backend_api_test.py`: real `BackendClient` → real `create_api()` app in-process (lifespan entered),
+    `fake_groq` behind the real `GroqClient`: upload the sample CSV (expected kinds per column, `rows == 200`); ask with a
+    scripted tool call (`aggregate`) then a chart call (`make_chart`) then an answer → steps, a decoded PNG chart and the
+    answer come back; the key reaches Groq only in `Authorization`; Groq 401 → `MSG_CHECK_KEY`; Groq 429 without
+    `Retry-After` → `MSG_RATE_LIMITED`; an unknown dataset id → `DatasetExpiredError`; a backend pre-check
+    (`message_too_long`) never reaches Groq.
+  - `frontend_handlers_client_test.py`: `load_dataset` and `ask_question` with the real client against a
+    `httpx.MockTransport` that serves backend-shaped bodies built from the backend schemas (factories): load the sample,
+    ask, a chart file appears on disk.
+  - `frontend_ui_handlers_test.py`: `load_for_ui` and `ask_for_ui` with the real handlers and client (MockTransport):
+    success values, a backend error → `gr.Error` with the mapped text, expired → reset values.
+  - `main_app_test.py`: `with TestClient(create_app())`: `GET /api/health` is 200, `GET /` serves the page with the title,
+    an upload through the combined app works (the lifespan filled the store).
+  Integration coverage ≥ 95%, unit 100%, combined 100% (CI gates; never lower them).
+
+## Acceptance criteria
+1. Every row of the error mapping and every pre-check is covered by a unit test; pre-checks assert no request.
+2. A chart returned by the agent shows in the chat as an image whose file is `chart_<id>.png`.
+3. In a real browser, checked by the student locally: load the sample, ask the example questions (one bar chart split by
+   payment, one line chart), see the collapsed tool calls and the answers, download a chart PNG. If the chat image has no
+   download button, run plan session S5.
+4. CI green with the existing coverage gates; pre-commit green.
