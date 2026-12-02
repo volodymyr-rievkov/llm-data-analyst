@@ -4,6 +4,7 @@ import pydantic
 import pytest
 
 from llm_data_analyst.backend.config import Settings, get_settings
+from tests.shared.paths import ENV_EXAMPLE
 
 DEFAULTS = {
     "max_upload_bytes": 5_000_000,
@@ -32,7 +33,6 @@ NUMERIC_FIELDS = [
     field for field, default in DEFAULTS.items() if isinstance(default, int | float) and not isinstance(default, bool)
 ]
 POSITIVE_FIELDS = [field for field in NUMERIC_FIELDS if field != "rate_limit_retry_max_s"]
-ENV_EXAMPLE = Path(__file__).parents[3] / ".env.example"
 
 
 @pytest.mark.usefixtures("clean_env")

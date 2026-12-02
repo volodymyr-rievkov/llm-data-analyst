@@ -1,0 +1,201 @@
+order_id,date,city,category,product,quantity,unit_price,discount,payment,returned
+1,2025-04-25,Київ,Coffee,Espresso beans,5,14.50,0,online,false
+2,2025-01-16,Львів,Coffee,Coffee capsules,7,6.40,0,card,false
+3,2025-08-03,Київ,Coffee,Coffee capsules,4,6.40,15,cash,false
+4,2025-05-23,Київ,Coffee,Espresso beans,7,14.50,5,card,false
+5,2025-02-19,Одеса,Sweets,Chocolate bar,2,2.30,10,cash,false
+6,2025-03-05,Харків,Coffee,Coffee capsules,8,6.40,15,card,false
+7,2025-12-05,Київ,Sweets,Chocolate bar,2,2.30,0,cash,false
+8,2025-08-21,Вінниця,Tea,Green tea,7,5.20,5,cash,false
+9,2025-11-08,Вінниця,Sweets,Chocolate bar,5,2.30,0,card,false
+10,2025-05-19,Вінниця,Tea,Green tea,8,5.20,10,online,false
+11,2025-06-11,Харків,Sweets,Chocolate bar,4,2.30,0,cash,true
+12,2025-11-26,Харків,Sweets,Chocolate bar,8,2.30,10,card,false
+13,2025-05-15,Вінниця,Tea,Herbal tea,9,6.10,15,online,false
+14,2025-09-18,Харків,Dishes,Teapot,4,24.90,0,card,false
+15,2025-11-02,Львів,Coffee,Espresso beans,3,14.50,10,cash,false
+16,2025-12-15,Вінниця,Dishes,Teapot,9,24.90,0,card,false
+17,2025-08-11,Київ,Sweets,Cookies,2,3.70,5,cash,true
+18,2025-11-17,Одеса,Sweets,Chocolate bar,9,2.30,0,online,false
+19,2025-10-04,Дніпро,Tea,Green tea,6,5.20,0,card,false
+20,2025-06-07,Київ,Dishes,Mug,2,8.00,5,card,false
+21,2025-09-30,Київ,Coffee,Espresso beans,8,14.50,0,card,false
+22,2025-08-05,Київ,Tea,Black tea,9,4.80,15,online,false
+23,2025-07-24,Вінниця,Tea,Herbal tea,5,6.10,,online,false
+24,2025-02-02,Одеса,Dishes,Mug,4,8.00,0,card,false
+25,2025-02-06,Вінниця,Tea,Herbal tea,4,6.10,0,online,true
+26,2025-09-21,Київ,Coffee,Espresso beans,6,14.50,0,cash,false
+27,2025-10-23,Харків,Tea,Herbal tea,3,6.10,15,card,false
+28,2025-12-04,Харків,Dishes,Mug,2,8.00,0,cash,false
+29,2025-07-26,Вінниця,Dishes,Mug,2,8.00,0,cash,false
+30,2025-10-02,Харків,Coffee,Espresso beans,4,14.50,0,card,false
+31,2025-08-15,Дніпро,Sweets,Cookies,4,3.70,0,card,true
+32,2025-07-28,Харків,Coffee,Espresso beans,4,14.50,0,cash,false
+33,2025-01-02,Харків,Dishes,Mug,3,8.00,10,cash,false
+34,2025-12-05,Вінниця,Dishes,Teapot,7,24.90,15,cash,false
+35,2025-10-05,Львів,Sweets,Chocolate bar,1,2.30,15,online,false
+36,2025-09-29,Київ,Coffee,Coffee capsules,8,6.40,15,card,false
+37,2025-02-04,Вінниця,Coffee,Espresso beans,2,14.50,15,card,false
+38,2025-11-14,Львів,Tea,Herbal tea,10,6.10,0,cash,false
+39,2025-05-03,Одеса,Sweets,Cookies,4,3.70,5,cash,false
+40,2025-01-05,Харків,Sweets,Cookies,6,3.70,0,online,false
+41,2025-09-17,Одеса,Coffee,Espresso beans,9,14.50,0,card,false
+42,2025-03-22,Харків,Coffee,Espresso beans,6,14.50,5,online,false
+43,2025-12-06,Львів,Coffee,Coffee capsules,9,6.40,5,card,false
+44,2025-05-20,Одеса,Coffee,Coffee capsules,9,6.40,0,online,false
+45,2025-09-08,Одеса,Sweets,Chocolate bar,5,2.30,15,card,false
+46,2025-01-02,Одеса,Dishes,Teapot,1,24.90,,card,false
+47,2025-12-28,Харків,Sweets,Chocolate bar,8,2.30,15,online,true
+48,2025-01-19,Одеса,Coffee,Coffee capsules,3,6.40,15,online,false
+49,2025-07-06,Львів,Dishes,Mug,1,8.00,5,cash,false
+50,2025-10-14,Харків,Tea,Herbal tea,2,6.10,5,online,false
+51,2025-01-13,Київ,Tea,Green tea,3,5.20,10,online,false
+52,2025-12-26,Львів,Dishes,Mug,5,8.00,0,cash,false
+53,2025-06-29,Одеса,Dishes,Mug,4,8.00,10,card,false
+54,2025-02-05,Одеса,Tea,Black tea,6,4.80,5,cash,false
+55,2025-05-14,Київ,Dishes,Teapot,1,24.90,0,online,false
+56,2025-08-11,Одеса,Sweets,Chocolate bar,2,2.30,15,online,false
+57,2025-04-08,Одеса,Dishes,Mug,7,8.00,15,card,false
+58,2025-07-06,Харків,Coffee,Coffee capsules,9,6.40,0,card,false
+59,2025-09-17,Одеса,Sweets,Cookies,2,3.70,5,online,false
+60,2025-04-09,Харків,Dishes,Teapot,9,24.90,0,online,false
+61,2025-07-27,Дніпро,Tea,Herbal tea,10,6.10,5,card,false
+62,2025-12-02,Одеса,Tea,Black tea,10,4.80,15,cash,false
+63,2025-12-04,Львів,Tea,Herbal tea,8,6.10,0,cash,false
+64,2025-04-26,Київ,Sweets,Chocolate bar,4,2.30,5,card,true
+65,2025-08-22,Харків,Tea,Black tea,10,4.80,0,online,false
+66,2025-03-17,Вінниця,Dishes,Teapot,7,24.90,0,online,true
+67,2025-12-23,Дніпро,Coffee,Ground coffee,4,9.90,0,cash,true
+68,2025-08-26,Вінниця,Tea,Green tea,8,5.20,0,online,false
+69,2025-09-16,Харків,Sweets,Cookies,10,3.70,,online,false
+70,2025-05-13,Київ,Tea,Herbal tea,8,6.10,10,online,false
+71,2025-02-09,Вінниця,Dishes,Mug,5,8.00,10,cash,false
+72,2025-03-12,Київ,Sweets,Cookies,9,3.70,0,card,false
+73,2025-08-01,Харків,Tea,Herbal tea,4,6.10,0,cash,false
+74,2025-07-19,Дніпро,Dishes,Mug,4,8.00,10,online,true
+75,2025-06-02,Харків,Dishes,Teapot,1,24.90,5,cash,false
+76,2025-08-12,Харків,Tea,Black tea,4,4.80,5,card,false
+77,2025-11-15,Дніпро,Dishes,Mug,8,8.00,0,card,false
+78,2025-08-25,Київ,Coffee,Espresso beans,7,14.50,0,card,false
+79,2025-06-22,Харків,Sweets,Chocolate bar,8,2.30,5,cash,false
+80,2025-01-10,Вінниця,Dishes,Teapot,2,24.90,10,online,true
+81,2025-01-16,Київ,Sweets,Chocolate bar,2,2.30,0,card,false
+82,2025-12-09,Львів,Tea,Green tea,3,5.20,10,online,false
+83,2025-11-07,Дніпро,Dishes,Teapot,6,24.90,0,online,false
+84,2025-01-14,Одеса,Tea,Black tea,2,4.80,15,online,false
+85,2025-10-31,Вінниця,Dishes,Teapot,4,24.90,0,online,false
+86,2025-06-27,Дніпро,Sweets,Chocolate bar,10,2.30,0,cash,false
+87,2025-08-04,Харків,Coffee,Coffee capsules,6,6.40,0,card,false
+88,2025-04-01,Вінниця,Sweets,Cookies,3,3.70,10,online,false
+89,2025-10-31,Одеса,Sweets,Cookies,8,3.70,10,cash,false
+90,2025-08-26,Дніпро,Coffee,Ground coffee,8,9.90,0,online,false
+91,2025-04-04,Харків,Sweets,Chocolate bar,8,2.30,5,card,false
+92,2025-11-02,Вінниця,Sweets,Cookies,5,3.70,,cash,false
+93,2025-09-08,Дніпро,Tea,Green tea,4,5.20,10,card,false
+94,2025-05-31,Київ,Dishes,Teapot,1,24.90,0,cash,false
+95,2025-09-29,Одеса,Sweets,Cookies,8,3.70,15,cash,false
+96,2025-06-06,Одеса,Sweets,Cookies,8,3.70,5,card,false
+97,2025-12-20,Київ,Tea,Black tea,2,4.80,15,card,false
+98,2025-11-02,Одеса,Dishes,Teapot,10,24.90,15,card,false
+99,2025-06-04,Львів,Sweets,Chocolate bar,6,2.30,0,online,false
+100,2025-05-30,Вінниця,Sweets,Chocolate bar,1,2.30,15,card,false
+101,2025-05-26,Харків,Dishes,Mug,1,8.00,15,cash,false
+102,2025-02-28,Львів,Tea,Green tea,5,5.20,10,cash,false
+103,2025-06-05,Львів,Coffee,Espresso beans,3,14.50,15,card,false
+104,2025-08-19,Харків,Dishes,Mug,9,8.00,10,cash,false
+105,2025-01-31,Дніпро,Dishes,Teapot,10,24.90,15,online,false
+106,2025-12-05,Львів,Tea,Herbal tea,4,6.10,5,card,false
+107,2025-08-19,Вінниця,Coffee,Espresso beans,1,14.50,10,online,false
+108,2025-12-26,Харків,Coffee,Espresso beans,5,14.50,5,card,false
+109,2025-10-06,Київ,Sweets,Chocolate bar,7,2.30,0,online,false
+110,2025-03-26,Одеса,Sweets,Chocolate bar,2,2.30,0,online,false
+111,2025-12-19,Одеса,Sweets,Cookies,2,3.70,10,online,false
+112,2025-11-03,Львів,Sweets,Cookies,8,3.70,0,cash,false
+113,2025-12-12,Дніпро,Sweets,Chocolate bar,2,2.30,0,online,false
+114,2025-09-23,Вінниця,Sweets,Chocolate bar,3,2.30,10,cash,false
+115,2025-11-22,Харків,Tea,Herbal tea,7,6.10,,card,false
+116,2025-03-24,Одеса,Dishes,Teapot,6,24.90,0,cash,false
+117,2025-08-21,Львів,Sweets,Cookies,9,3.70,0,cash,false
+118,2025-12-03,Дніпро,Coffee,Ground coffee,9,9.90,0,cash,false
+119,2025-09-13,Вінниця,Tea,Herbal tea,6,6.10,15,cash,false
+120,2025-05-28,Харків,Tea,Black tea,9,4.80,0,online,false
+121,2025-12-30,Київ,Coffee,Coffee capsules,10,6.40,0,cash,false
+122,2025-08-25,Львів,Dishes,Mug,4,8.00,0,online,false
+123,2025-08-01,Харків,Dishes,Teapot,9,24.90,5,cash,false
+124,2025-09-18,Вінниця,Tea,Black tea,4,4.80,15,card,false
+125,2025-05-17,Львів,Sweets,Cookies,6,3.70,15,cash,false
+126,2025-09-05,Одеса,Dishes,Mug,8,8.00,15,cash,false
+127,2025-12-24,Київ,Dishes,Teapot,6,24.90,0,online,false
+128,2025-12-28,Харків,Dishes,Mug,6,8.00,10,cash,false
+129,2025-09-15,Дніпро,Tea,Black tea,1,4.80,0,cash,false
+130,2025-01-08,Вінниця,Dishes,Mug,9,8.00,10,card,false
+131,2025-06-23,Дніпро,Tea,Green tea,8,5.20,5,online,false
+132,2025-06-12,Вінниця,Coffee,Ground coffee,9,9.90,10,online,false
+133,2025-05-01,Вінниця,Dishes,Mug,10,8.00,0,online,false
+134,2025-02-20,Вінниця,Tea,Herbal tea,2,6.10,10,online,false
+135,2025-01-24,Одеса,Dishes,Mug,5,8.00,0,card,false
+136,2025-09-29,Харків,Sweets,Cookies,3,3.70,0,online,false
+137,2025-02-10,Дніпро,Tea,Green tea,250,5.20,0,cash,false
+138,2025-03-15,Київ,Tea,Black tea,10,4.80,,cash,false
+139,2025-05-28,Вінниця,Dishes,Teapot,1,24.90,10,online,false
+140,2025-11-24,Харків,Dishes,Teapot,10,24.90,5,online,false
+141,2025-02-24,Київ,Sweets,Chocolate bar,7,2.30,10,cash,false
+142,2025-05-21,Львів,Sweets,Cookies,1,3.70,10,online,false
+143,2025-04-28,Дніпро,Coffee,Coffee capsules,8,6.40,5,cash,false
+144,2025-11-18,Львів,Tea,Herbal tea,5,6.10,0,online,false
+145,2025-07-06,Вінниця,Sweets,Cookies,1,3.70,15,card,false
+146,2025-04-13,Київ,Sweets,Cookies,7,3.70,0,online,false
+147,2025-09-04,Одеса,Sweets,Cookies,3,3.70,5,online,false
+148,2025-04-26,Вінниця,Coffee,Ground coffee,2,9.90,0,online,false
+149,2025-01-08,Одеса,Dishes,Teapot,2,24.90,10,online,false
+150,2025-11-23,Одеса,Sweets,Cookies,10,3.70,10,card,false
+151,2025-06-17,Дніпро,Dishes,Mug,10,8.00,15,card,false
+152,2025-03-13,Львів,Dishes,Teapot,7,24.90,0,card,false
+153,2025-10-03,Київ,Dishes,Mug,2,8.00,0,cash,false
+154,2025-09-08,Дніпро,Dishes,Mug,7,8.00,0,cash,false
+155,2025-08-16,Харків,Sweets,Chocolate bar,6,2.30,0,card,false
+156,2025-11-27,Одеса,Coffee,Coffee capsules,6,6.40,15,card,false
+157,2025-12-06,Київ,Tea,Green tea,8,5.20,0,online,false
+158,2025-03-06,Дніпро,Coffee,Espresso beans,6,14.50,0,card,true
+159,2025-06-18,Київ,Tea,Herbal tea,4,6.10,0,online,true
+160,2025-03-31,Львів,Tea,Green tea,9,5.20,5,online,false
+161,2025-05-02,Дніпро,Tea,Green tea,6,5.20,,cash,true
+162,2025-09-27,Львів,Sweets,Chocolate bar,3,2.30,10,online,true
+163,2025-02-25,Харків,Dishes,Teapot,9,24.90,15,online,false
+164,2025-08-23,Вінниця,Coffee,Coffee capsules,9,6.40,5,card,true
+165,2025-09-09,Вінниця,Dishes,Teapot,7,24.90,0,cash,true
+166,2025-02-03,Київ,Coffee,Ground coffee,10,9.90,0,cash,false
+167,2025-05-31,Харків,Sweets,Cookies,10,3.70,15,online,false
+168,2025-04-21,Харків,Coffee,Coffee capsules,2,6.40,15,cash,false
+169,2025-08-01,Вінниця,Dishes,Teapot,8,24.90,10,card,false
+170,2025-12-18,Харків,Sweets,Cookies,6,3.70,0,card,false
+171,2025-07-10,Київ,Coffee,Espresso beans,7,14.50,0,online,true
+172,2025-12-07,Харків,Sweets,Chocolate bar,7,2.30,5,online,true
+173,2025-10-23,Дніпро,Sweets,Cookies,6,3.70,0,card,false
+174,2025-10-12,Одеса,Dishes,Mug,2,8.00,5,card,false
+175,2025-11-11,Вінниця,Tea,Black tea,9,4.80,15,online,false
+176,2025-12-26,Одеса,Sweets,Chocolate bar,3,2.30,5,cash,false
+177,2025-02-05,Київ,Tea,Green tea,10,5.20,10,online,false
+178,2025-07-12,Харків,Coffee,Espresso beans,9,14.50,0,cash,false
+179,2025-11-02,Львів,Sweets,Cookies,6,3.70,15,card,false
+180,2025-08-15,Вінниця,Coffee,Coffee capsules,2,6.40,5,cash,false
+181,2025-09-20,Львів,Dishes,Teapot,5,24.90,0,cash,false
+182,2025-01-24,Київ,Sweets,Cookies,9,3.70,5,cash,false
+183,2025-04-19,Київ,Coffee,Espresso beans,4,14.50,5,cash,false
+184,2025-08-09,Київ,Coffee,Espresso beans,8,14.50,,card,false
+185,2025-02-06,Харків,Tea,Herbal tea,9,6.10,5,online,true
+186,2025-10-22,Харків,Coffee,Ground coffee,2,9.90,5,online,false
+187,2025-01-11,Одеса,Dishes,Teapot,2,24.90,10,card,false
+188,2025-02-24,Київ,Dishes,Teapot,2,24.90,10,cash,false
+189,2025-04-24,Одеса,Coffee,Ground coffee,5,9.90,5,card,true
+190,2025-06-28,Одеса,Coffee,Coffee capsules,9,6.40,0,online,false
+191,2025-05-12,Київ,Tea,Green tea,2,5.20,0,card,false
+192,2025-10-16,Дніпро,Coffee,Espresso beans,8,14.50,10,cash,false
+193,2025-02-04,Харків,Sweets,Cookies,3,3.70,10,cash,false
+194,2025-02-07,Одеса,Sweets,Chocolate bar,6,2.30,15,cash,false
+195,2025-11-27,Львів,Coffee,Ground coffee,5,9.90,0,online,false
+196,2025-01-22,Харків,Dishes,Teapot,10,24.90,15,online,false
+197,2025-02-01,Харків,Sweets,Cookies,9,3.70,0,card,false
+198,2025-01-21,Київ,Sweets,Chocolate bar,9,2.30,0,online,false
+199,2025-05-25,Харків,Dishes,Mug,6,8.00,5,cash,false
+200,2025-06-18,Львів,Coffee,Coffee capsules,6,6.40,0,online,false

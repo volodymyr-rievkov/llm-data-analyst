@@ -1,6 +1,7 @@
 from polyfactory.factories.pydantic_factory import ModelFactory
 
 from llm_data_analyst.backend.config import Settings
+from llm_data_analyst.frontend.config import FrontendSettings
 
 
 class SettingsFactory(ModelFactory[Settings]):
@@ -29,3 +30,13 @@ class SettingsFactory(ModelFactory[Settings]):
     history_messages = 10
     max_message_chars = 2000
     answer_language_check = False
+
+
+class FrontendSettingsFactory(ModelFactory[FrontendSettings]):
+    """Frontend settings with fixed test values; tests override the one they care about."""
+
+    __model__ = FrontendSettings
+
+    backend_url = "http://backend.test"
+    request_timeout_s = 5.0
+    max_upload_bytes = 5_000_000
