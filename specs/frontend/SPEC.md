@@ -53,6 +53,11 @@ The frontend talks to the backend **only over HTTP** and **never imports** from 
   `display: none` still counts for `:last-child`, so after hiding Share a stray "|" stays right of the download link.
   `#chat a.download-link::after { display: none }` removes it (the id makes it win over Gradio's scoped rule). The download
   link is `<a class="download-link" ...>`.
+- **Chart title (browser check after S10, 2026-12-02; `templates/frontend/assets/src-*.css`):** the `label` of the `gr.Image`
+  in a chart message is drawn as `<label data-testid="block-label" class="float ...">`, and Gradio's rule
+  `label.float { position: absolute; top/left: var(--block-label-margin) }` puts it on top of the picture, covering its upper
+  part. `#chat label[data-testid='block-label'] { position: static !important; margin-bottom: var(--size-2); }` makes it a
+  normal line above the image with a gap (the id and `!important` make it win over Gradio's scoped rule).
 - **Never read the chatbot value back as an input**: its preprocess re-opens images from the original paths and fails
   when they are gone. The page keeps its own chat state (plain data) and re-renders the chatbot from it.
 - `gr.File` events: `change`, `select`, `clear`, `upload`, `delete`, `download`. We use `upload` (user upload only) and
@@ -108,7 +113,8 @@ DESCRIPTION = (
     "Reloading the page clears the dataset and the chat."
 )
 KEY_LABEL = "Groq API key"
-KEY_INFO = "Get a free key at https://console.groq.com/keys"
+KEY_URL = "https://console.groq.com/keys"
+KEY_INFO = f"Don't have one? [Get a free key]({KEY_URL})."  # Gradio renders `info` as Markdown, so this is a real link
 SAMPLE_BUTTON = "Load sample data"
 PREVIEW_LABEL = "First rows"
 CHAT_LABEL = "Chat"
@@ -366,9 +372,11 @@ CHAT_BUTTONS = ["copy", "copy_all"]
 CHAT_ELEM_ID = "chat"
 HIDDEN_CHAT_BUTTONS = ("Share", "Clear")  # aria-labels of Gradio's own chat buttons we hide (see SPEC)
 DOWNLOAD_DIVIDER = f"#{CHAT_ELEM_ID} a.download-link::after"  # the divider Gradio draws right of the download link
+CHART_TITLE = f"#{CHAT_ELEM_ID} label[data-testid='block-label']"  # the title Gradio floats over a chart image
 PAGE_CSS = (
     ", ".join([*(f"#{CHAT_ELEM_ID} button[aria-label='{label}']" for label in HIDDEN_CHAT_BUTTONS), DOWNLOAD_DIVIDER])
-    + " { display: none !important; }"
+    + " { display: none !important; } "
+    + f"{CHART_TITLE} {{ position: static !important; margin-bottom: var(--size-2); }}"
 )
 DELETE_CACHE = (3600, 3600)  # Gradio cache cleanup: every hour, files older than an hour
 
@@ -536,7 +544,8 @@ Unit tests mirror `src/` (`tests/unit/frontend/<module>_test.py`, `tests/unit/ma
 `tests/unit/settings_utils_test.py`).
 - **settings_utils**: http and https with a host pass and are returned unchanged; `ftp://x`, `http://`, `localhost:8000`,
   `""` raise `ValueError` with the message. The backend config tests keep passing unchanged.
-- **texts**: `upload_label` for 5_000_000 → `"CSV file (up to 5 MB)"`, 1_500_000 → `"... 1.5 MB)"`; `dataset_summary`
+- **texts**: `KEY_URL == "https://console.groq.com/keys"` and `KEY_INFO` is the Markdown link
+  `"Don't have one? [Get a free key](https://console.groq.com/keys)."` (built from `KEY_URL`); `upload_label` for 5_000_000 → `"CSV file (up to 5 MB)"`, 1_500_000 → `"... 1.5 MB)"`; `dataset_summary`
   singular/plural for rows and columns, the column list order and format; `ERROR_MESSAGES` keys are exactly the ten codes
   of the table; every example question is non-empty and at least one has Cyrillic letters.
 - **config**: defaults; env overrides (`ANALYST_BACKEND_URL`, `ANALYST_REQUEST_TIMEOUT_S`, `ANALYST_MAX_UPLOAD_BYTES`);
@@ -565,7 +574,8 @@ Unit tests mirror `src/` (`tests/unit/frontend/<module>_test.py`, `tests/unit/ma
   is a password field, file field accepts `.csv`, dataset info hidden at start); examples equal `texts.EXAMPLE_QUESTIONS`;
   the chatbot has `buttons == CHAT_BUTTONS` (no "share") and `elem_id == CHAT_ELEM_ID`; `PAGE_CSS` equals
   `"#chat button[aria-label='Share'], #chat button[aria-label='Clear'], #chat a.download-link::after { display: none
-  !important; }"` written on one line, with a single space where this line wraps (the literal is the thing asserted);
+  !important; } #chat label[data-testid='block-label'] { position: static !important; margin-bottom: var(--size-2); }"`
+  written on one line, with a single space where this line wraps (the literal is the thing asserted);
   `render_chat` for the three entry kinds (metadata `status` `done`; image with the download button); `load_for_ui`
   success values, and on failure a `UserWarning` with the message plus `no_change(6)` (no exception); `ask_for_ui` success
   (question cleared, chat appended), on failure (a pre-check and a client error) a `UserWarning` with the message plus

@@ -18,9 +18,11 @@ CHAT_BUTTONS: list[Literal["share", "copy", "copy_all"] | gr.Button] = ["copy", 
 CHAT_ELEM_ID = "chat"
 HIDDEN_CHAT_BUTTONS = ("Share", "Clear")  # aria-labels of Gradio's own chat buttons we hide (see SPEC)
 DOWNLOAD_DIVIDER = f"#{CHAT_ELEM_ID} a.download-link::after"  # the divider Gradio draws right of the download link
+CHART_TITLE = f"#{CHAT_ELEM_ID} label[data-testid='block-label']"  # the title Gradio floats over a chart image
 PAGE_CSS = (
     ", ".join([*(f"#{CHAT_ELEM_ID} button[aria-label='{label}']" for label in HIDDEN_CHAT_BUTTONS), DOWNLOAD_DIVIDER])
-    + " { display: none !important; }"
+    + " { display: none !important; } "
+    + f"{CHART_TITLE} {{ position: static !important; margin-bottom: var(--size-2); }}"
 )
 DELETE_CACHE = (3600, 3600)  # Gradio cache cleanup: every hour, files older than an hour
 

@@ -108,10 +108,11 @@ def test_chatbot_has_no_share_button(demo: gr.Blocks) -> None:
     assert chat.elem_id == CHAT_ELEM_ID
 
 
-def test_page_css_hides_the_chats_own_share_and_clear_buttons_and_the_download_divider() -> None:
+def test_page_css_hides_share_clear_and_the_download_divider_and_gives_the_chart_title_its_own_line() -> None:
     assert PAGE_CSS == (
         "#chat button[aria-label='Share'], #chat button[aria-label='Clear'], #chat a.download-link::after "
-        "{ display: none !important; }"
+        "{ display: none !important; } "
+        "#chat label[data-testid='block-label'] { position: static !important; margin-bottom: var(--size-2); }"
     )
 
 

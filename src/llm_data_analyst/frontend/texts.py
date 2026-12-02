@@ -9,7 +9,8 @@ DESCRIPTION = (
     "Reloading the page clears the dataset and the chat."
 )
 KEY_LABEL = "Groq API key"
-KEY_INFO = "Get a free key at https://console.groq.com/keys"
+KEY_URL = "https://console.groq.com/keys"
+KEY_INFO = f"Don't have one? [Get a free key]({KEY_URL})."  # Gradio renders `info` as Markdown
 SAMPLE_BUTTON = "Load sample data"
 PREVIEW_LABEL = "First rows"
 CHAT_LABEL = "Chat"
