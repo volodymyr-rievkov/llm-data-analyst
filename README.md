@@ -4,7 +4,7 @@ Upload a CSV file, ask a question in plain language, and get an answer with numb
 `openai/gpt-oss-120b`) picks ready-made tools to look at your table; it never runs code it wrote itself. You bring your own
 free Groq key, the server stores no keys.
 
-- **Service URL:** <SERVICE_URL> (free Render instance, see "Free-tier notes")
+- **Service URL:** https://llm-data-analyst.onrender.com/ (free Render instance, see "Free-tier notes")
 - **Code:** https://github.com/volodymyr-rievkov/llm-data-analyst
 - **Who did what:** solo project by Volodymyr Rievkov.
 
