@@ -6,6 +6,7 @@ from typing import Any
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 from pytest_httpserver import HTTPServer
 from werkzeug import Request, Response
 
@@ -15,6 +16,7 @@ from llm_data_analyst.backend.data.loader import load_csv
 from llm_data_analyst.backend.data.store import DatasetStore
 from llm_data_analyst.backend.domain.models import ToolContext
 from llm_data_analyst.frontend.client import BackendClient
+from llm_data_analyst.main import create_app
 from tests.shared.factories.config import SettingsFactory
 from tests.shared.factories.frames import CsvFactory
 
@@ -136,3 +138,32 @@ async def make_client() -> AsyncIterator[ClientMaker]:
     yield make
     for http in opened:
         await http.aclose()
+
+
+def record_and_reply(
+    received_requests: list[httpx.Request], response: httpx.Response
+) -> Callable[[httpx.Request], httpx.Response]:
+    """A backend stub handler that records each request and answers with `response`."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        received_requests.append(request)
+        return response
+
+    return handle
+
+
+@pytest.fixture
+def received_requests() -> list[httpx.Request]:
+    return []
+
+
+@pytest.fixture
+def silent_backend_client(make_client: ClientMaker, received_requests: list[httpx.Request]) -> BackendClient:
+    """A real client whose backend records requests; the pre-check tests assert it saw none."""
+    return make_client(record_and_reply(received_requests, httpx.Response(200, json={})))
+
+
+@pytest.fixture
+def combined_app_client() -> Iterator[TestClient]:
+    with TestClient(create_app()) as test_client:  # `with` runs the lifespans
+        yield test_client

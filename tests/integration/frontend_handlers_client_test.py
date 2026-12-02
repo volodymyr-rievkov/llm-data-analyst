@@ -1,6 +1,5 @@
 """The use cases with the real backend client; the backend itself is an in-memory HTTP stub."""
 
-from collections.abc import Callable
 from pathlib import Path
 
 import httpx
@@ -11,7 +10,7 @@ from llm_data_analyst.frontend.assets import SAMPLE_CSV
 from llm_data_analyst.frontend.client import BackendClient
 from llm_data_analyst.frontend.errors import InvalidInputError, RequestFailedError
 from llm_data_analyst.frontend.handlers import ask_question, load_dataset
-from tests.integration.conftest import API_KEY, ClientMaker
+from tests.integration.conftest import API_KEY, ClientMaker, record_and_reply
 from tests.shared.factories.api import AnswerResponseFactory, DatasetResponseFactory, ErrorResponseFactory
 from tests.shared.png import png_size
 
@@ -19,46 +18,33 @@ MAX_BYTES = 5_000_000
 QUESTION = "How many rows?"
 
 
-@pytest.fixture
-def received() -> list[httpx.Request]:
-    return []
-
-
-def _reply(received: list[httpx.Request], response: httpx.Response) -> Callable[[httpx.Request], httpx.Response]:
-    def handle(request: httpx.Request) -> httpx.Response:
-        received.append(request)
-        return response
-
-    return handle
-
-
 def _read(path: str) -> bytes:
     return Path(path).read_bytes()
 
 
 async def test_load_dataset_sends_the_sample_and_returns_the_summary(
-    make_client: ClientMaker, received: list[httpx.Request]
+    make_client: ClientMaker, received_requests: list[httpx.Request]
 ) -> None:
     body = DatasetResponseFactory.build(rows=200)
-    client = make_client(_reply(received, httpx.Response(200, json=body)))
+    client = make_client(record_and_reply(received_requests, httpx.Response(200, json=body)))
 
     loaded = await load_dataset(SAMPLE_CSV, client, MAX_BYTES)
 
-    (request,) = received
+    (request,) = received_requests
     assert SAMPLE_CSV.read_bytes() in request.content
     assert loaded.dataset_id == body["dataset_id"]
     assert "200 rows" in loaded.summary
 
 
 async def test_ask_question_writes_the_chart_file_and_sends_the_trimmed_key(
-    make_client: ClientMaker, received: list[httpx.Request], tmp_path: Path
+    make_client: ClientMaker, received_requests: list[httpx.Request], tmp_path: Path
 ) -> None:
     body = AnswerResponseFactory.build(answer="Done.", charts=[AnswerResponseFactory.chart(id=3)])
-    client = make_client(_reply(received, httpx.Response(200, json=body)))
+    client = make_client(record_and_reply(received_requests, httpx.Response(200, json=body)))
 
     result = await ask_question(f" {QUESTION} ", f" {API_KEY}\n", "ds1", [], client, tmp_path)
 
-    (request,) = received
+    (request,) = received_requests
     assert request.headers["X-Groq-Api-Key"] == API_KEY
     (chart_entry,) = [e for e in result.entries if e.image_path]
     assert chart_entry.image_path is not None
@@ -76,12 +62,6 @@ async def test_a_backend_error_surfaces_with_the_user_message(make_client: Clien
     assert caught.value.message == texts.MSG_RATE_LIMITED
 
 
-@pytest.fixture
-def silent_client(make_client: ClientMaker, received: list[httpx.Request]) -> BackendClient:
-    """A real client whose backend records requests; the pre-check tests assert it saw none."""
-    return make_client(_reply(received, httpx.Response(200, json={})))
-
-
 @pytest.mark.parametrize(
     "case",  # (key, dataset_id, question, expected message)
     [
@@ -92,14 +72,14 @@ def silent_client(make_client: ClientMaker, received: list[httpx.Request]) -> Ba
     ],
 )
 async def test_a_failed_pre_check_sends_no_request(
-    silent_client: BackendClient, received: list[httpx.Request], case: tuple[str, str | None, str, str]
+    silent_backend_client: BackendClient, received_requests: list[httpx.Request], case: tuple[str, str | None, str, str]
 ) -> None:
     key, dataset_id, question, message = case
     with pytest.raises(InvalidInputError) as caught:
-        await ask_question(question, key, dataset_id, [], silent_client, Path("unused"))
+        await ask_question(question, key, dataset_id, [], silent_backend_client, Path("unused"))
 
     assert caught.value.message == message
-    assert received == []
+    assert received_requests == []
 
 
 @pytest.mark.parametrize(
@@ -107,17 +87,20 @@ async def test_a_failed_pre_check_sends_no_request(
     [("data.txt", 3, texts.MSG_NOT_CSV), ("big.csv", 11, texts.MSG_FILE_TOO_LARGE)],
 )
 async def test_a_rejected_file_sends_no_request(
-    silent_client: BackendClient, received: list[httpx.Request], tmp_path: Path, case: tuple[str, int, str]
+    silent_backend_client: BackendClient,
+    received_requests: list[httpx.Request],
+    tmp_path: Path,
+    case: tuple[str, int, str],
 ) -> None:
     name, size, message = case
     path = tmp_path / name
     path.write_bytes(b"a" * size)
 
     with pytest.raises(InvalidInputError) as caught:
-        await load_dataset(path, silent_client, 10)
+        await load_dataset(path, silent_backend_client, 10)
 
     assert caught.value.message == message
-    assert received == []
+    assert received_requests == []
 
 
 async def test_the_rate_limit_wait_reaches_the_user(make_client: ClientMaker, tmp_path: Path) -> None:

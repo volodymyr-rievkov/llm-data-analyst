@@ -282,6 +282,111 @@ reset.
 
 ---
 
+## Session S6: unlock Send after a failed question (bug from the browser check)
+**Bug (student, browser check 2026-12-02):** with an empty key field, pressing Send shows the error and then Send stays
+disabled for the rest of the session. With a valid key everything works.
+**Cause (checked in Gradio 6.32.0 source):** `ask_for_ui` raises `gr.Error` (`MSG_ENTER_KEY`). The unlock step is a
+`.then(...)` on `ask`, but the browser code (`gradio/templates/frontend/assets/Blocks-*.js`, the `catch` of the event loop)
+runs only the `.failure(...)` steps after an error. `.then` steps run only after a success. The old SPEC fact "`.then` runs
+even when it raised" was wrong; the SPEC is already corrected ("Verified Gradio facts" → Correction, the event table and
+"Test cases" → ui). The same happens for every other `gr.Error` from `ask` (no dataset, empty question, wrong key, Groq
+errors, timeouts).
+**Fix:** register the unlock twice on the `ask` dependency: keep `asked.then(unlock, ...)` and add
+`asked.failure(unlock, ...)`, with the same function, `outputs=send_button` and `api_visibility="private"`. Change nothing
+else (no change to `ask_for_ui`, the lock, texts or handlers).
+
+### Step 6.1: regression test, then the fix
+Files: `tests/unit/frontend/ui_test.py`, `src/llm_data_analyst/frontend/ui.py`.
+1. **Red.** In `ui_test.py`, the helper `step_after(demo, fn)` unpacks exactly one step after `ask`; with two unlock steps
+   it would break. Replace it with a helper `steps_after(demo, fn) -> list[BlockFunction]` (all functions whose
+   `trigger_after == fn._id`). Update `test_send_is_locked_before_ask_and_unlocked_after_it` and
+   `test_lock_and_unlock_are_private_and_the_lock_skips_the_queue` to check **every** unlock step (same assertions as today
+   for each: `fn() == gr.update(interactive=True)`, outputs `[send._id]`, `api_visibility == "private"`). Keep all their
+   other assertions. Add `test_send_is_unlocked_after_a_failed_question`: after `ask` there are exactly two steps, one with
+   `trigger_only_on_failure is True` and one with both `trigger_only_on_success` and `trigger_only_on_failure` False.
+   Run `uv run pytest tests/unit/frontend/ui_test.py`: the new test must fail because there is no failure step yet (record
+   the message). The two updated tests must still pass (they check the same thing on a list with one item).
+2. **Green.** In `build_ui`, add the `.failure` unlock next to the `.then` unlock. Use one named local function for the
+   unlock (e.g. `unlock_send`) so the two registrations share it, and update the comment above the lock so it says the unlock
+   runs after a success (`.then`) and after an error (`.failure`). Keep comments to 3 lines at most, without Gradio version
+   numbers (point to the SPEC).
+3. Integration tests: no change expected; run them.
+4. Run the three gates and the unit coverage (`uv run pytest -m unit --cov --cov-report=term-missing` = 100%).
+Commit: `fix(frontend): unlock the send button when a question fails`, with a body that names the cause (Gradio runs
+`.then` only after a success) and the `Co-Authored-By` line.
+
+### Step 6.2: browser re-check (student)
+`uv run uvicorn llm_data_analyst.main:app --port 8000`. With the key field empty, press Send: the error shows and Send is
+active again. Then a wrong key ("Check your Groq API key."), then a valid key: Send unlocks after each. Then one normal
+question still works end to end.
+
+### S6 done when
+All three gates green; unit coverage 100%; 1 commit; the session report names the new and changed tests and the failure
+seen in the red step. The student's browser re-check passes.
+
+---
+
+## Session S7: no error box, English-only page (browser check after S6)
+**Bugs (student, browser check 2026-12-02):**
+1. Sending without a key or dataset shows the message, but the chat and the question field stay covered by an "Error"
+   box ("Помилка") that must be closed by hand.
+2. Gradio's own texts follow the browser language (file drop zone "Перетягніть файл...", "Помилка"); the page must be
+   English only.
+
+**Cause and decision:** the SPEC is already updated ("Verified Gradio facts" → Error box and UI language; "UI" →
+`load_for_ui`/`ask_for_ui`/`no_change`; "`main.py`" → English-only page; "Test cases" → ui, main, integration). In short:
+the page callbacks stop raising `gr.Error`; they show `gr.Warning(message, title=texts.ERROR_TITLE)` and return
+`no_change(n)`. `main.py` gets the pure ASGI `EnglishPageMiddleware` that puts `ENGLISH_LOCALE_SCRIPT` after `<head>` in the
+page HTML. The S6 `.then`/`.failure` unlock stays as it is.
+
+Requirement change: the tests that expected `gr.Error` change in the same session (CLAUDE.md allows it when the spec
+changes; say so in the report). Keep every other assertion of those tests (messages, no request sent, inputs unchanged).
+
+### Step 7.1: callbacks warn instead of raising
+Files: `src/llm_data_analyst/frontend/{texts,ui}.py`; tests `tests/unit/frontend/{texts_test,ui_test}.py`,
+`tests/integration/frontend_ui_handlers_test.py`.
+1. **Red.**
+   - `texts_test.py`: `ERROR_TITLE == "Error"` (fails: no attribute).
+   - `ui_test.py`: add a test for `no_change(n)` (`n` times `gr.update()`, also `0` → `()`). Change
+     `test_load_for_ui_turns_a_failure_into_a_gradio_error`, `test_ask_for_ui_turns_a_failure_into_a_gradio_error` and
+     `test_ask_for_ui_turns_a_failed_pre_check_into_a_gradio_error` to: no exception, `pytest.warns(UserWarning,
+     match=re.escape(message))`, result equals `no_change(6)` / `no_change(7)`; rename them to say "warning" instead of
+     "gradio error" (e.g. `..._shows_a_warning_and_changes_nothing`). Keep their other assertions.
+   - `frontend_ui_handlers_test.py`: change `test_a_backend_error_becomes_a_gradio_alert_with_the_mapped_text` and
+     `test_a_load_error_becomes_a_gradio_alert` the same way (the mapped text in the warning, the no-change values).
+   - Run them: they must fail because `gr.Error` is raised / `no_change` and `ERROR_TITLE` do not exist. Record it.
+2. **Green.** `texts.ERROR_TITLE`; `no_change` in `ui.py`; `load_for_ui` and `ask_for_ui` as in the SPEC. Keep the
+   `DatasetExpiredError` branch as it is. Run the three gates.
+   Checking the title: `gr.Warning` outside an event only emits a `UserWarning`; the title is not visible there. Do not try
+   to assert it beyond what the SPEC asks (patch nothing in Gradio).
+Commit: `fix(frontend): show failures as a warning toast instead of an error box`.
+
+### Step 7.2: English-only page
+Files: `src/llm_data_analyst/main.py`; tests `tests/unit/main_test.py`, `tests/integration/main_app_test.py`; fixtures
+in the nearest `conftest.py` only.
+1. **Red.** Unit (SPEC "Test cases" → main, the "English page" part). Drive the middleware with a tiny app (e.g. a
+   `FastAPI()` with a few routes, or a hand-written ASGI app for the chunked body and the `content-encoding` case) through
+   `TestClient`/`httpx.ASGITransport`; check the body and `content-length`. For the lifespan pass-through, call the
+   middleware with a `{"type": "lifespan"}` scope and a fake inner app that records it was called with the same scope,
+   receive and send. Integration (`main_app_test.py`): the page has the script before the first `<script type="module"`.
+   Run them: they fail on the missing names / missing script.
+2. **Green.** SPEC "`main.py`" → English-only page, exactly (names, script text, rules). Small helpers so each function
+   stays at complexity ≤ 5. No `BaseHTTPMiddleware`.
+3. Coverage: unit 100%, integration ≥ 95%.
+Commit: `fix(app): make the whole page English whatever the browser language`.
+
+### Step 7.3: browser re-check (student)
+`uv run uvicorn llm_data_analyst.main:app --port 8000`, reload with Ctrl+F5. Send with an empty key and no dataset: a
+toast with the message, no "Error" box over the chat or the question, Send active. A non-CSV upload: a toast, the
+previous dataset stays. All Gradio texts in English (file drop zone, toasts) even with a Ukrainian browser. One normal
+question still works, including a chart download.
+
+### S7 done when
+All three gates green; unit coverage 100%, integration ≥ 95%; 2 commits; the report lists the changed tests (requirement
+change) and the red step of each. The student's browser re-check passes.
+
+---
+
 ## Sessions (how this plan is run)
 Four fresh Sonnet sessions, in order, in the repo folder, on branch `frontend`. Between sessions the student has the work
 reviewed (Opus) and says "next". Each session reads "Read first", does only its steps, keeps all gates green, commits per
@@ -293,6 +398,8 @@ step and ends with the report below. Do not open a PR, do not push.
 | S2 client + handlers | 2.1–2.3 | test factories, `BackendClient`, `load_dataset`/`ask_question` and the formatting helpers |
 | S3 page + app | 3.1–3.2 | `ui.py`, `main.py`, a local smoke run with `curl` |
 | S4 integration + docs | 4.1–4.2 | four integration test files, README, coverage |
+| S6 bug fix | 6.1–6.2 | Send unlocks after a failed question (`.failure` unlock next to `.then`) |
+| S7 bug fixes | 7.1–7.3 | warning toasts instead of error boxes; English-only page (ASGI middleware) |
 
 **Starting prompt (paste into each session; replace N and the steps):**
 > You are implementing session SN of `plans/frontend/PLAN.md` (steps: …) in this repo, on branch `frontend`. Check that

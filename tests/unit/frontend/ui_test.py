@@ -17,6 +17,7 @@ from llm_data_analyst.frontend.ui import (
     build_ui,
     clear_chat,
     load_for_ui,
+    no_change,
     render_chat,
     reset_dataset,
 )
@@ -45,9 +46,8 @@ def event(demo: gr.Blocks, api_name: str) -> BlockFunction:
     return found
 
 
-def step_after(demo: gr.Blocks, fn: BlockFunction) -> BlockFunction:
-    (found,) = [f for f in demo.fns.values() if f.trigger_after == fn._id]
-    return found
+def steps_after(demo: gr.Blocks, fn: BlockFunction) -> list[BlockFunction]:
+    return [f for f in demo.fns.values() if f.trigger_after == fn._id]
 
 
 def lock_event(demo: gr.Blocks) -> BlockFunction:
@@ -157,14 +157,14 @@ async def test_load_for_ui_returns_the_new_state_and_shows_the_dataset_info(back
     assert len(preview["value"]["data"]) == len(info.preview)
 
 
-async def test_load_for_ui_turns_a_failure_into_a_gradio_error(backend: Any, tmp_path: Path) -> None:
+async def test_load_for_ui_shows_a_warning_and_changes_nothing(backend: Any, tmp_path: Path) -> None:
     not_csv = tmp_path / "data.txt"
     not_csv.write_text("x")
 
-    with pytest.raises(gr.Error) as caught:
-        await load_for_ui(str(not_csv), backend, UI_MAX_BYTES)
+    with pytest.warns(UserWarning, match=re.escape(texts.MSG_NOT_CSV)):
+        values = await load_for_ui(str(not_csv), backend, UI_MAX_BYTES)
 
-    assert caught.value.message == texts.MSG_NOT_CSV
+    assert values == no_change(6)
     backend.upload_dataset.assert_not_called()
 
 
@@ -188,20 +188,24 @@ async def test_ask_for_ui_success_clears_the_question_and_appends_to_the_chat(ba
     assert preview == gr.update()
 
 
-async def test_ask_for_ui_turns_a_failure_into_a_gradio_error(backend: Any, charts_dir: Path) -> None:
+async def test_ask_for_ui_shows_a_warning_and_changes_nothing_when_the_request_fails(
+    backend: Any, charts_dir: Path
+) -> None:
     backend.ask.side_effect = RequestFailedError(texts.MSG_RATE_LIMITED)
 
-    with pytest.raises(gr.Error) as caught:
-        await ask_for_ui(QUESTION, API_KEY, "ds1", [], [], backend, charts_dir)
+    with pytest.warns(UserWarning, match=re.escape(texts.MSG_RATE_LIMITED)):
+        values = await ask_for_ui(QUESTION, API_KEY, "ds1", [], [], backend, charts_dir)
 
-    assert caught.value.message == texts.MSG_RATE_LIMITED
+    assert values == no_change(7)
 
 
-async def test_ask_for_ui_turns_a_failed_pre_check_into_a_gradio_error(backend: Any, charts_dir: Path) -> None:
-    with pytest.raises(gr.Error) as caught:
-        await ask_for_ui(QUESTION, "", "ds1", [], [], backend, charts_dir)
+async def test_ask_for_ui_shows_a_warning_and_changes_nothing_when_a_pre_check_fails(
+    backend: Any, charts_dir: Path
+) -> None:
+    with pytest.warns(UserWarning, match=re.escape(texts.MSG_ENTER_KEY)):
+        values = await ask_for_ui(QUESTION, "", "ds1", [], [], backend, charts_dir)
 
-    assert caught.value.message == texts.MSG_ENTER_KEY
+    assert values == no_change(7)
     backend.ask.assert_not_called()
 
 
@@ -220,6 +224,11 @@ async def test_ask_for_ui_expired_dataset_warns_and_returns_the_reset_values(bac
         gr.update(value="", visible=False),
         gr.update(value=None, visible=False),
     )
+
+
+@pytest.mark.parametrize("count", [0, 1, 6])
+def test_no_change_is_one_empty_update_per_output(count: int) -> None:
+    assert no_change(count) == (gr.update(),) * count
 
 
 def test_clear_chat_empties_the_conversation_and_the_chat() -> None:
@@ -312,21 +321,33 @@ def test_send_is_locked_before_ask_and_unlocked_after_it(demo: gr.Blocks) -> Non
     send = component(demo, gr.Button, value=texts.SEND_BUTTON)
     ask = event(demo, "ask")
     lock = lock_event(demo)
-    unlock = step_after(demo, ask)
+    unlocks = steps_after(demo, ask)
 
     assert lock.trigger_after is None
     assert lock.fn is not None
-    assert unlock.fn is not None
     assert lock.fn() == gr.update(interactive=False)
-    assert unlock.fn() == gr.update(interactive=True)
     assert [b._id for b in lock.outputs] == [send._id]
-    assert [b._id for b in unlock.outputs] == [send._id]
+    for unlock in unlocks:
+        assert unlock.fn is not None
+        assert unlock.fn() == gr.update(interactive=True)
+        assert [b._id for b in unlock.outputs] == [send._id]
 
 
 def test_lock_and_unlock_are_private_and_the_lock_skips_the_queue(demo: gr.Blocks) -> None:
     lock = lock_event(demo)
-    unlock = step_after(demo, event(demo, "ask"))
+    unlocks = steps_after(demo, event(demo, "ask"))
 
     assert lock.api_visibility == "private"
     assert lock.queue is False
-    assert unlock.api_visibility == "private"
+    for unlock in unlocks:
+        assert unlock.api_visibility == "private"
+
+
+def test_send_is_unlocked_after_a_failed_question(demo: gr.Blocks) -> None:
+    unlocks = steps_after(demo, event(demo, "ask"))
+
+    assert len(unlocks) == 2
+    (failure,) = [u for u in unlocks if u.trigger_only_on_failure is True]
+    (then,) = [u for u in unlocks if u is not failure]
+    assert then.trigger_only_on_success is False
+    assert then.trigger_only_on_failure is False

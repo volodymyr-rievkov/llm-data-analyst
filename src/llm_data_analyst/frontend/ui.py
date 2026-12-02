@@ -34,7 +34,8 @@ async def load_for_ui(path: str, client: BackendClient, max_bytes: int) -> tuple
     try:
         loaded = await load_dataset(path, client, max_bytes)
     except FrontendError as error:
-        raise gr.Error(error.message) from None
+        gr.Warning(error.message, title=texts.ERROR_TITLE)
+        return no_change(6)
     table = {"headers": loaded.preview_headers, "data": loaded.preview_rows}
     return (
         loaded.dataset_id,
@@ -61,9 +62,14 @@ async def ask_for_ui(  # noqa: PLR0913, PLR0917
         gr.Warning(error.message)
         return (question, *reset_dataset())
     except FrontendError as error:
-        raise gr.Error(error.message) from None
+        gr.Warning(error.message, title=texts.ERROR_TITLE)
+        return no_change(7)
     new_chat = [*chat, *result.entries]
     return ("", dataset_id, result.conversation, new_chat, render_chat(new_chat), gr.update(), gr.update())
+
+
+def no_change(count: int) -> tuple[dict[str, Any], ...]:
+    return (gr.update(),) * count
 
 
 def clear_chat() -> tuple[list[Message], list[ChatEntry], list[gr.ChatMessage]]:
@@ -114,7 +120,8 @@ def build_ui(client: BackendClient, settings: FrontendSettings, charts_dir: Path
         sample_button.click(load_sample, outputs=loaded_outputs, api_name="load_sample")
         file_field.clear(reset_dataset, outputs=loaded_outputs, api_name="reset_dataset")
 
-        # Lock Send while a question runs; unlock is a `.then`, so it also runs after a failure.
+        # Lock Send while a question runs; unlock after a success (`.then`) and after an error (`.failure`).
+        # See the frontend SPEC (Verified Gradio facts) for why both are needed.
         # Each user brings their own key, so questions need not wait for each other.
         lock = gr.on(
             [send_button.click, question_box.submit],
@@ -130,7 +137,12 @@ def build_ui(client: BackendClient, settings: FrontendSettings, charts_dir: Path
             api_name="ask",
             concurrency_limit=None,
         )
-        asked.then(lambda: gr.update(interactive=True), outputs=send_button, api_visibility="private")
+
+        def unlock_send() -> dict[str, Any]:
+            return gr.update(interactive=True)
+
+        asked.then(unlock_send, outputs=send_button, api_visibility="private")
+        asked.failure(unlock_send, outputs=send_button, api_visibility="private")
 
         clear_button.click(clear_chat, outputs=[conversation_state, chat_state, chatbot], api_name="clear_chat")
     return demo

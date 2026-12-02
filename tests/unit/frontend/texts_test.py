@@ -50,3 +50,7 @@ def test_example_questions_are_non_empty_single_item_rows() -> None:
 
 def test_an_example_question_is_in_cyrillic() -> None:
     assert any(CYRILLIC.search(row[0]) for row in texts.EXAMPLE_QUESTIONS)
+
+
+def test_error_title_is_error() -> None:
+    assert texts.ERROR_TITLE == "Error"

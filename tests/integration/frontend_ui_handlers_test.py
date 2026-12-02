@@ -1,5 +1,6 @@
 """The page callbacks with the real handlers and client (in-memory HTTP stub behind them)."""
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -9,7 +10,7 @@ import pytest
 
 from llm_data_analyst.frontend import texts
 from llm_data_analyst.frontend.assets import SAMPLE_CSV
-from llm_data_analyst.frontend.ui import ask_for_ui, build_ui, load_for_ui
+from llm_data_analyst.frontend.ui import ask_for_ui, build_ui, load_for_ui, no_change
 from tests.integration.conftest import API_KEY, ClientMaker
 from tests.shared.factories.api import AnswerResponseFactory, DatasetResponseFactory, ErrorResponseFactory
 from tests.shared.factories.config import FrontendSettingsFactory
@@ -45,16 +46,14 @@ async def test_ask_for_ui_returns_the_new_chat_and_clears_the_question(
     assert chat[-1].image_path is not None
 
 
-async def test_a_backend_error_becomes_a_gradio_alert_with_the_mapped_text(
-    make_client: ClientMaker, tmp_path: Path
-) -> None:
+async def test_a_backend_error_becomes_a_warning_with_the_mapped_text(make_client: ClientMaker, tmp_path: Path) -> None:
     body = ErrorResponseFactory.build(code="invalid_api_key")
     client = make_client(lambda request: httpx.Response(401, json=body))
 
-    with pytest.raises(gr.Error) as caught:
-        await ask_for_ui(QUESTION, API_KEY, "ds1", [], [], client, tmp_path)
+    with pytest.warns(UserWarning, match=re.escape(texts.MSG_CHECK_KEY)):
+        values = await ask_for_ui(QUESTION, API_KEY, "ds1", [], [], client, tmp_path)
 
-    assert caught.value.message == texts.MSG_CHECK_KEY
+    assert values == no_change(7)
 
 
 async def test_an_expired_dataset_returns_the_reset_values(make_client: ClientMaker, tmp_path: Path) -> None:
@@ -72,14 +71,14 @@ def _callback(demo: gr.Blocks, api_name: str) -> Any:
     return fn
 
 
-async def test_a_load_error_becomes_a_gradio_alert(make_client: ClientMaker, tmp_path: Path) -> None:
+async def test_a_load_error_becomes_a_warning(make_client: ClientMaker, tmp_path: Path) -> None:
     client = make_client(lambda request: httpx.Response(200, json={}))
     not_csv = tmp_path / "data.txt"
 
-    with pytest.raises(gr.Error) as caught:
-        await load_for_ui(str(not_csv), client, MAX_BYTES)
+    with pytest.warns(UserWarning, match=re.escape(texts.MSG_NOT_CSV)):
+        values = await load_for_ui(str(not_csv), client, MAX_BYTES)
 
-    assert caught.value.message == texts.MSG_NOT_CSV
+    assert values == no_change(6)
 
 
 async def test_the_page_callbacks_reach_the_backend_through_the_real_handlers(

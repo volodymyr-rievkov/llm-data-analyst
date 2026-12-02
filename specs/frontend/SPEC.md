@@ -43,8 +43,21 @@ The frontend talks to the backend **only over HTTP** and **never imports** from 
 - `gr.update(...)` returns a plain dict (`{"__type__": "update", ...}`); `gr.update()` with no arguments changes nothing.
 - `gr.Dataframe` accepts `{"headers": [...], "data": [[...], ...]}`.
 - `gr.Warning(msg)` outside a running event only emits a Python `UserWarning` (tests can catch it with `pytest.warns`).
-- `gr.on(triggers=[button.click, textbox.submit], ...)` registers one function for both triggers; `.then(...)` runs after
-  the previous step **even when it raised**.
+- `gr.on(triggers=[button.click, textbox.submit], ...)` registers one function for both triggers.
+- **Correction (browser check, 2026-12-02):** despite its docstring, `.then(...)` does **not** run when the previous
+  queued step raised (for example `gr.Error`). The browser code of 6.32.0 (`templates/frontend/assets/Blocks-*.js`) runs only
+  the `.failure(...)` steps after an error and runs `.success(...)` and `.then(...)` steps after a success. So a step that must
+  run in both cases is registered twice: once with `.then(...)` and once with `.failure(...)`. Exactly one of them runs.
+- **Error box (browser check, 2026-12-02):** when an event raises (`gr.Error` included), Gradio covers **every output
+  component** of that event with an "Error" box (status tracker) that stays until the user closes it. Only
+  `show_progress="hidden"` removes it, and that also removes the progress indicator. So the page callbacks never raise for
+  an expected problem: they show a toast with `gr.Warning(message, title=...)` and return "no change" for every output.
+  `gr.update()` (no arguments) as the value of a `gr.State` output leaves the state unchanged.
+- **UI language (browser check, 2026-12-02):** Gradio translates its own built-in texts (file drop zone, "Error", ...)
+  into the browser language. 6.32.0 reads it **only** from `navigator.language` when the page starts
+  (`setupi18n` in `templates/frontend/assets/core-*.js`); there is no server option, and `head=` HTML is added by the page
+  script after the language is chosen, so it cannot change it. The page HTML (`templates/frontend/index.html`) has a plain
+  `<head>` tag and loads the Gradio bundle as a `<script type="module">`, which runs after inline classic scripts.
 - `gr.Blocks(title=..., analytics_enabled=False, delete_cache=(frequency_s, age_s))`. `gr.mount_gradio_app` wraps the parent
   app's lifespan and runs the Gradio lifespan (cache cleanup) inside it.
 - Whether the browser shows the `download` button of an image **inside a chat message** cannot be checked without a
@@ -95,6 +108,8 @@ EXAMPLE_QUESTIONS = [
 TOOL_TITLE = "🔧 {tool}"
 TOOL_ERROR_TITLE = "⚠️ {tool} (error)"
 TOOL_BODY = "```json\n{args}\n```\n{summary}"
+
+ERROR_TITLE = "Error"
 
 MSG_ENTER_KEY = "Enter your Groq API key first."
 MSG_CHECK_KEY = "Check your Groq API key."
@@ -320,6 +335,7 @@ async def ask_for_ui(
     question: str, api_key: str, dataset_id: str | None, conversation: list[Message], chat: list[ChatEntry],
     client: BackendClient, charts_dir: Path,
 ) -> tuple[Any, ...]: ...
+def no_change(count: int) -> tuple[dict[str, Any], ...]: ...
 def clear_chat() -> tuple[list[Message], list[ChatEntry], list[gr.ChatMessage]]: ...
 def reset_dataset() -> tuple[Any, ...]: ...
 def build_ui(client: BackendClient, settings: FrontendSettings, charts_dir: Path) -> gr.Blocks: ...
@@ -333,15 +349,20 @@ else `gr.ChatMessage(role, content=text)`.
 
 **`load_for_ui`** → outputs `[dataset_state, conversation_state, chat_state, chatbot, summary_md, preview_df]`:
 success → `(dataset_id, [], [], [], gr.update(value=summary, visible=True),
-gr.update(value={"headers": headers, "data": rows}, visible=True))`; `FrontendError` → `raise gr.Error(message) from None`
-(Gradio then changes nothing, so the previous dataset stays).
+gr.update(value={"headers": headers, "data": rows}, visible=True))`; `FrontendError` →
+`gr.Warning(message, title=texts.ERROR_TITLE)` and return `no_change(6)` (nothing changes, so the previous dataset stays;
+no error box, see "Verified Gradio facts").
+
+`no_change(count: int) -> tuple[dict[str, Any], ...]` (in `ui.py`) returns `count` times `gr.update()`.
 
 **`ask_for_ui`** → outputs `[question_box, dataset_state, conversation_state, chat_state, chatbot, summary_md, preview_df]`:
 - success → `("", dataset_id, result.conversation, new_chat, render_chat(new_chat), gr.update(), gr.update())` with
   `new_chat = [*chat, *result.entries]`;
 - `DatasetExpiredError` → `gr.Warning(message)` and return the reset values: `(question, None, [], [], [],
   gr.update(value="", visible=False), gr.update(value=None, visible=False))` (the question stays so it can be re-sent);
-- any other `FrontendError` → `raise gr.Error(message) from None` (chat, conversation and question stay as they were).
+- any other `FrontendError` → `gr.Warning(message, title=texts.ERROR_TITLE)` and return `no_change(7)` (chat,
+  conversation and question stay as they were; the event ends normally, so `.then` unlocks Send and no error box shows).
+- The page callbacks never raise `gr.Error`. The `.failure` unlock stays for unexpected exceptions.
 
 **`clear_chat`** → `([], [], [])` for `[conversation_state, chat_state, chatbot]` (dataset and key stay).
 **`reset_dataset`** (file field cleared by the user) → `(None, [], [], [], gr.update(value="", visible=False),
@@ -355,7 +376,8 @@ gr.update(value=None, visible=False))` for `[dataset_state, conversation_state, 
 | `file.clear` | `reset_dataset` | `reset_dataset` | |
 | `gr.on([send.click, question_box.submit])` | lock: `gr.update(interactive=False)` → `send` | — | `api_visibility="private"`, `queue=False` |
 | `.then(...)` | `ask_for_ui` | `ask` | `concurrency_limit=None` (users never wait for each other) |
-| `.then(...)` | unlock: `gr.update(interactive=True)` → `send` | — | `api_visibility="private"`; runs even after an error |
+| `.then(...)` on `ask` | unlock: `gr.update(interactive=True)` → `send` | — | `api_visibility="private"`; runs after a success |
+| `.failure(...)` on `ask` | the same unlock function → `send` | — | `api_visibility="private"`; runs after an unexpected exception |
 | `clear_button.click` | `clear_chat` | `clear_chat` | |
 
 Blocks: `gr.Blocks(title=texts.PAGE_TITLE, analytics_enabled=False, delete_cache=DELETE_CACHE)`. While `ask` runs,
@@ -419,6 +441,39 @@ return `gr.mount_gradio_app(api, build_ui(client, settings, charts_dir()), path=
 The in-process calls work at run time because uvicorn runs the lifespan of `api` (the outer app), which fills
 `api.state`. Local run: `uv run uvicorn llm_data_analyst.main:app --port 8000`.
 
+**English-only page.** All page text is English, Gradio's built-in texts included (see "Verified Gradio facts" → UI
+language). `main.py` adds, before mounting the UI, `api.add_middleware(EnglishPageMiddleware)`:
+```python
+PAGE_PATH = "/"
+HEAD_TAG = "<head>"
+ENGLISH_LOCALE_SCRIPT = (
+    "<script>"
+    "Object.defineProperty(navigator, 'language', {get: () => 'en'});"
+    "Object.defineProperty(navigator, 'languages', {get: () => ['en']});"
+    "</script>"
+)
+
+
+def force_english(html: str) -> str:
+    """Inserts ENGLISH_LOCALE_SCRIPT right after the first HEAD_TAG; unchanged if there is none."""
+
+
+class EnglishPageMiddleware:
+    """Pure ASGI middleware: adds ENGLISH_LOCALE_SCRIPT to the page HTML. See specs/frontend/SPEC.md."""
+
+    def __init__(self, app: ASGIApp) -> None: ...
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None: ...
+```
+- A **pure ASGI** middleware (`starlette.types`), not `BaseHTTPMiddleware`/`@app.middleware("http")`, so the Gradio queue
+  and streaming routes pass through untouched.
+- It changes a response only when all hold: `scope["type"] == "http"`, method `GET`, `scope["path"] == PAGE_PATH`, status
+  200, `content-type` starts with `text/html`, and no `content-encoding` header. Every other request and response is passed
+  on unchanged (same messages, same order).
+- For the page: it holds back `http.response.start`, collects the body (`more_body`), decodes it as UTF-8, applies
+  `force_english`, sets `content-length` to the new byte length (other headers kept), then sends the start message and one
+  body message.
+- The UI never offers another language.
+
 ## Non-functional
 - Python 3.13, typed, ruff and mypy (strict) clean, complexity ≤ 5; no real Groq call in any test.
 - Different users never wait for each other (`concurrency_limit=None` on `ask`).
@@ -461,16 +516,25 @@ Unit tests mirror `src/` (`tests/unit/frontend/<module>_test.py`, `tests/unit/ma
 - **ui** (build only; callbacks called directly): title, analytics off, `delete_cache`; components and labels exist (key
   is a password field, file field accepts `.csv`, dataset info hidden at start); examples equal `texts.EXAMPLE_QUESTIONS`;
   `render_chat` for the three entry kinds (metadata `status` `done`; image with the download button); `load_for_ui`
-  success values and `gr.Error` on failure; `ask_for_ui` success (question cleared, chat appended), `gr.Error` on failure,
+  success values, and on failure a `UserWarning` with the message plus `no_change(6)` (no exception); `ask_for_ui` success
+  (question cleared, chat appended), on failure (a pre-check and a client error) a `UserWarning` with the message plus
+  `no_change(7)` (no exception), `no_change(n)` is `n` times `gr.update()`,
   expired → `UserWarning` plus reset values; `clear_chat` and `reset_dataset` values; the event table: api names, the
-  sample callback loads `SAMPLE_CSV`, lock → ask → unlock order, unlock is a `.then` (runs after a failure), lock and
-  unlock private, `ask` has `concurrency_limit=None`, `ask` is triggered by both the button and Enter.
+  sample callback loads `SAMPLE_CSV`, lock → ask → unlock order; after `ask` there are exactly two unlock steps, one
+  `.then` (neither `trigger_only_on_success` nor `trigger_only_on_failure`) and one `.failure`
+  (`trigger_only_on_failure=True`), both setting `send` to `interactive=True`; lock and both unlocks private; `ask` has
+  `concurrency_limit=None`; `ask` is triggered by both the button and Enter.
 - **sample CSV** (`tests/unit/frontend/assets/sample_sales_test.py`, reads the file with the standard `csv` module): exists, ≤ 30 KB, UTF-8, the 10 column names in
   order, 200 rows, Cyrillic city names, the `quantity` outlier (order 137 = 250, all others ≤ 10), 8 empty `discount` cells,
   `returned` only `true`/`false`, 12 distinct months.
 - **main** (unit, lab 8 style): mounts the UI at `/` on the API app; in-process transport when `BACKEND_URL` is unset;
   network client otherwise; `build_ui` gets the client, the settings and `charts_dir()`; the in-process client reaches
   `/api/health`; the HTTP client stays open while the app runs and is closed on shutdown; `main.app` is a FastAPI app.
+  English page: `force_english` puts the script right after the first `<head>` (once, a second `<head>` untouched) and
+  returns other HTML unchanged; `EnglishPageMiddleware` around a tiny Starlette/FastAPI app: the HTML at `/` gets the
+  script and a matching `content-length`, and a body sent in several chunks is handled; unchanged: another path, a non-GET
+  method, a non-200 status, a non-HTML type, a `content-encoding` response, a non-http scope (lifespan); `create_app`
+  adds the middleware.
 - **Integration (pairs)**, under `tests/integration/`:
   - `frontend_client_backend_api_test.py`: real `BackendClient` → real `create_api()` app in-process (lifespan entered),
     `fake_groq` behind the real `GroqClient`: upload the sample CSV (expected kinds per column, `rows == 200`); ask with a
@@ -482,8 +546,9 @@ Unit tests mirror `src/` (`tests/unit/frontend/<module>_test.py`, `tests/unit/ma
     `httpx.MockTransport` that serves backend-shaped bodies built from the backend schemas (factories): load the sample,
     ask, a chart file appears on disk.
   - `frontend_ui_handlers_test.py`: `load_for_ui` and `ask_for_ui` with the real handlers and client (MockTransport):
-    success values, a backend error → `gr.Error` with the mapped text, expired → reset values.
-  - `main_app_test.py`: `with TestClient(create_app())`: `GET /api/health` is 200, `GET /` serves the page with the title,
+    success values, a backend error → a `UserWarning` with the mapped text and the no-change values, expired → reset values.
+  - `main_app_test.py`: `with TestClient(create_app())`: `GET /api/health` is 200, `GET /` serves the page with the title
+    and with `ENGLISH_LOCALE_SCRIPT` placed before the first `<script type="module"`,
     an upload through the combined app works (the lifespan filled the store).
   Integration coverage ≥ 95%, unit 100%, combined 100% (CI gates; never lower them).
 

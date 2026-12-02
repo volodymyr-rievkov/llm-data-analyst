@@ -29,6 +29,8 @@ TOOL_TITLE = "🔧 {tool}"
 TOOL_ERROR_TITLE = "⚠️ {tool} (error)"
 TOOL_BODY = "```json\n{args}\n```\n{summary}"
 
+ERROR_TITLE = "Error"
+
 MSG_ENTER_KEY = "Enter your Groq API key first."
 MSG_CHECK_KEY = "Check your Groq API key."
 MSG_NO_DATASET = "Upload a CSV file or load the sample data first."
