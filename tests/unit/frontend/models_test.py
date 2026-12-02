@@ -1,22 +1,9 @@
-import base64
-from typing import Any
-
 import pydantic
 import pytest
 
 from llm_data_analyst.frontend.models import Answer, ChartImage, ColumnSummary, DatasetInfo, ToolStep
+from tests.shared.factories.api import AnswerResponseFactory, DatasetResponseFactory
 from tests.shared.png import TINY_PNG, png_size
-
-PNG_B64 = base64.b64encode(TINY_PNG).decode()
-
-
-def _answer_body(**overrides: Any) -> dict[str, Any]:
-    body: dict[str, Any] = {
-        "answer": "Done.",
-        "steps": [{"tool": "aggregate", "args": {"agg": "count"}, "summary": "ok", "is_error": False}],
-        "charts": [{"id": 1, "title": "Sales", "png_base64": PNG_B64}],
-    }
-    return body | overrides
 
 
 def test_tiny_png_is_a_valid_one_pixel_png() -> None:
@@ -24,32 +11,30 @@ def test_tiny_png_is_a_valid_one_pixel_png() -> None:
 
 
 def test_dataset_info_parses() -> None:
-    info = DatasetInfo.model_validate(
-        {
-            "dataset_id": "ds1",
-            "rows": 2,
-            "columns": [{"name": "city", "kind": "text"}],
-            "preview": [{"city": "Lviv"}, {"city": None}],
-        }
-    )
+    body = DatasetResponseFactory.build()
 
-    assert info.dataset_id == "ds1"
-    assert info.rows == 2
-    assert info.columns == [ColumnSummary(name="city", kind="text")]
-    assert info.preview == [{"city": "Lviv"}, {"city": None}]
+    info = DatasetInfo.model_validate(body)
+
+    assert info.dataset_id == body["dataset_id"]
+    assert info.rows == body["rows"]
+    assert info.columns == [ColumnSummary(**column) for column in body["columns"]]
+    assert info.preview == body["preview"]
 
 
 def test_answer_parses_and_decodes_the_png() -> None:
-    answer = Answer.model_validate(_answer_body())
+    chart = AnswerResponseFactory.chart()
+    body = AnswerResponseFactory.build(charts=[chart])
 
-    assert answer.answer == "Done."
-    assert answer.steps == [ToolStep(tool="aggregate", args={"agg": "count"}, summary="ok", is_error=False)]
+    answer = Answer.model_validate(body)
+
+    assert answer.answer == body["answer"]
+    assert answer.steps == [ToolStep(**body["steps"][0])]
     assert answer.charts[0].png == TINY_PNG
-    assert (answer.charts[0].id, answer.charts[0].title) == (1, "Sales")
+    assert (answer.charts[0].id, answer.charts[0].title) == (chart["id"], chart["title"])
 
 
 def test_empty_steps_and_charts_are_valid() -> None:
-    answer = Answer.model_validate(_answer_body(steps=[], charts=[]))
+    answer = Answer.model_validate(AnswerResponseFactory.build(steps=[], charts=[]))
 
     assert answer.steps == []
     assert answer.charts == []
@@ -68,7 +53,7 @@ def test_non_string_png_is_a_validation_error(value: object) -> None:
 
 @pytest.mark.parametrize("missing", ["answer", "steps", "charts"])
 def test_missing_answer_fields_are_rejected(missing: str) -> None:
-    body = _answer_body()
+    body = AnswerResponseFactory.build(charts=[AnswerResponseFactory.chart()])
     del body[missing]
 
     with pytest.raises(pydantic.ValidationError):
@@ -81,7 +66,7 @@ def test_missing_png_field_is_rejected() -> None:
 
 
 def test_extra_fields_are_ignored() -> None:
-    answer = Answer.model_validate(_answer_body(extra="x"))
+    answer = Answer.model_validate(AnswerResponseFactory.build() | {"extra": "x"})
 
     assert not hasattr(answer, "extra")
 
