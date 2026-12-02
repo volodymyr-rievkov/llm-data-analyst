@@ -4,6 +4,7 @@ import asyncio
 import base64
 from typing import Annotated, Any
 
+import pandas as pd
 from fastapi import APIRouter, Depends, File, UploadFile
 
 from llm_data_analyst.backend.agent.messages import clean_conversation
@@ -35,6 +36,7 @@ from llm_data_analyst.backend.llm.client import LLMClient
 router = APIRouter()
 
 _UPLOAD_ERRORS: dict[int | str, dict[str, Any]] = {413: {"model": ErrorResponse}, 422: {"model": ErrorResponse}}
+_DATASET_ERRORS: dict[int | str, dict[str, Any]] = {404: {"model": ErrorResponse}}
 _ASK_ERRORS: dict[int | str, dict[str, Any]] = {
     code: {"model": ErrorResponse} for code in (401, 404, 422, 429, 502, 504)
 }
@@ -53,13 +55,15 @@ async def upload_dataset(
 ) -> DatasetResponse:
     raw = await file.read(settings.max_upload_bytes + 1)
     df = await asyncio.to_thread(load_csv, raw, settings.max_upload_bytes)
-    info = describe_dataset(df)
-    return DatasetResponse(
-        dataset_id=store.add(df),
-        rows=info.rows,
-        columns=[ColumnOut(name=c.name, kind=c.kind) for c in info.columns],
-        preview=info.preview,
-    )
+    return _dataset_response(store.add(df), df)
+
+
+@router.get("/api/v1/datasets/{dataset_id}", responses=_DATASET_ERRORS)
+async def get_dataset(
+    dataset_id: str,
+    store: Annotated[DatasetStore, Depends(get_store)],
+) -> DatasetResponse:
+    return _dataset_response(dataset_id, store.get(dataset_id))
 
 
 @router.post("/api/v1/datasets/{dataset_id}/messages", responses=_ASK_ERRORS)
@@ -85,4 +89,14 @@ def _answer_response(result: AgentResult) -> AnswerResponse:
         charts=[
             ChartOut(id=c.id, title=c.title, png_base64=base64.b64encode(c.png).decode("ascii")) for c in result.charts
         ],
+    )
+
+
+def _dataset_response(dataset_id: str, df: pd.DataFrame) -> DatasetResponse:
+    info = describe_dataset(df)
+    return DatasetResponse(
+        dataset_id=dataset_id,
+        rows=info.rows,
+        columns=[ColumnOut(name=c.name, kind=c.kind) for c in info.columns],
+        preview=info.preview,
     )

@@ -10,6 +10,7 @@ from pytest_mock import MockerFixture
 from llm_data_analyst.backend.api.deps import get_settings
 from llm_data_analyst.backend.config import Settings
 from llm_data_analyst.backend.data.store import DatasetStore
+from llm_data_analyst.backend.data.summary import describe_dataset
 from llm_data_analyst.backend.domain import errors
 from llm_data_analyst.backend.domain.models import AgentResult, ChatMessage, StepRecord
 from tests.shared.factories.config import SettingsFactory
@@ -34,6 +35,10 @@ AGENT_ERRORS = [
 
 def _messages_url(dataset_id: str) -> str:
     return f"/api/v1/datasets/{dataset_id}/messages"
+
+
+def _dataset_url(dataset_id: str) -> str:
+    return f"{UPLOAD_URL}/{dataset_id}"
 
 
 @pytest.fixture
@@ -110,6 +115,60 @@ def test_upload_of_an_empty_file_is_invalid_csv(client: TestClient) -> None:
 
     assert response.status_code == 422
     assert response.json()["code"] == "invalid_csv"
+
+
+def test_get_dataset_describes_the_stored_frame(client: TestClient, dataset_id: str) -> None:
+    info = describe_dataset(DataFrameFactory.build())
+
+    response = client.get(_dataset_url(dataset_id))
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "dataset_id": dataset_id,
+        "rows": info.rows,
+        "columns": [{"name": c.name, "kind": c.kind} for c in info.columns],
+        "preview": info.preview,
+    }
+
+
+def test_get_dataset_has_the_shape_of_the_upload(client: TestClient) -> None:
+    upload = client.post(UPLOAD_URL, files={"file": ("data.csv", CsvFactory.build(), "text/csv")})
+
+    response = client.get(_dataset_url(upload.json()["dataset_id"]))
+
+    assert response.status_code == 200
+    assert response.json() == upload.json()
+
+
+def test_get_dataset_needs_no_key(client: TestClient, dataset_id: str) -> None:
+    response = client.get(_dataset_url(dataset_id))
+
+    assert "x-groq-api-key" not in response.request.headers
+    assert response.status_code == 200
+
+
+def test_get_unknown_dataset_is_404(client: TestClient) -> None:
+    response = client.get(_dataset_url("nope"))
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "dataset_not_found"
+
+
+def test_get_dataset_goes_through_the_store(
+    client: TestClient, store: DatasetStore, dataset_id: str, mocker: MockerFixture
+) -> None:
+    spy = mocker.spy(store, "get")
+
+    client.get(_dataset_url(dataset_id))
+
+    spy.assert_called_once_with(dataset_id)
+
+
+def test_delete_on_a_dataset_is_405(client: TestClient, dataset_id: str) -> None:
+    response = client.delete(_dataset_url(dataset_id))
+
+    assert response.status_code == 405
+    assert response.json()["code"] == "method_not_allowed"
 
 
 def test_answer_has_text_steps_and_base64_charts(client: TestClient, dataset_id: str, result: AgentResult) -> None:
